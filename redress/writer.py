@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import Agent
@@ -31,8 +32,8 @@ class EmailWriter:
             name='email_writer', retries=constants.VALIDATION_RETRIES,
             model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
 
-    async def write(self, complaint: str, follow_up: list[dict[str, object]]) -> tuple[Email, Spend]:
-        result = await self.agent.run(json.dumps({'complaint': complaint, 'follow_up': follow_up}),
+    async def write(self, case: dict[str, Any]) -> tuple[Email, Spend]:
+        result = await self.agent.run(json.dumps(case),
             usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
             timeout=constants.MODEL_TIMEOUT_SECONDS)
         return result.output, Spend.of(self.model_name, result.usage)
