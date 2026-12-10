@@ -11,7 +11,6 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
-from redress.reasoned import Reasoned
 from redress import constants
 from redress.facts import unsupported
 from redress.settings import model_settings
@@ -22,7 +21,7 @@ from redress.writer import EmailWriter
 Problem = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
 
-class Review(Reasoned):
+class Review(BaseModel):
     score: int = Field(ge=1, le=10)
     problems: list[Problem] = Field(default_factory=list, max_length=5)
 

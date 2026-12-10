@@ -13,7 +13,6 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
-from redress.reasoned import Reasoned
 from redress import constants
 from redress.settings import model_settings
 from redress.spend import Spend
@@ -24,7 +23,7 @@ PROMPTS = Path(__file__).parent / 'prompts'
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=250)]
 
 
-class ResearchQuestions(Reasoned):
+class ResearchQuestions(BaseModel):
     research_questions: list[Question] = Field(
         min_length=constants.MIN_RESEARCH_QUESTIONS, max_length=constants.MAX_RESEARCH_QUESTIONS)
 
@@ -35,7 +34,7 @@ class Finding(BaseModel):
     quote: str = Field(min_length=constants.MIN_QUOTE_CHARS, max_length=800)
 
 
-class Answer(Reasoned):
+class Answer(BaseModel):
     findings: list[Finding] = Field(default_factory=list, max_length=constants.MAX_FINDINGS_PER_QUESTION)
     unanswered: str = Field(default='', max_length=500)
 
@@ -84,7 +83,7 @@ class Browsing:
 OUT_OF_CALLS = 'No tool calls left. Answer now with what you have.'
 
 
-async def web_search(ctx: RunContext[Browsing], why: str, query: str) -> Any:
+async def web_search(ctx: RunContext[Browsing], query: str) -> Any:
     """Search the public web. Returns titles, links and short descriptions."""
     if not ctx.deps.spend_call():
         return OUT_OF_CALLS
@@ -92,7 +91,7 @@ async def web_search(ctx: RunContext[Browsing], why: str, query: str) -> Any:
     return 'Search failed.' if results is None else results
 
 
-async def read_page(ctx: RunContext[Browsing], why: str, url: str) -> str:
+async def read_page(ctx: RunContext[Browsing], url: str) -> str:
     """Read one public web page as text."""
     if not ctx.deps.spend_call():
         return OUT_OF_CALLS
