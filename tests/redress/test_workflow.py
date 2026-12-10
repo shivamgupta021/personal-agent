@@ -297,6 +297,12 @@ def test_a_run_is_traced_without_content_unless_asked(tmp_path: Path, monkeypatc
     assert 'Nothing arrived' not in json.dumps([dict(span.attributes or {}) for span in spans], default=str)
 
 
+def test_a_blocked_page_does_not_count_as_read() -> None:
+    assert Web.is_error_page({}, 'Something went wrong. Please contact support.')
+    assert Web.is_error_page({'metadata': {'statusCode': 403}}, 'x')
+    assert not Web.is_error_page({'metadata': {'statusCode': 200}}, 'Refunds are paid within 7 days.')
+
+
 def test_order_references_are_kept_out_of_web_searches() -> None:
     terms = private_terms('Order AC-1001, PNR X7KQ2P, phone 9876543210, me@mail.com, Rs 1499 under EU rules')
     assert terms == {'ac-1001', 'x7kq2p', '9876543210', 'me@mail.com'}

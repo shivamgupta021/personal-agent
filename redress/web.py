@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -36,13 +37,23 @@ class Web:
         with tracing.span('web.read', kind='tool', inputs=url) as span:
             data = await self._post('/v2/scrape', {'url': url, 'formats': ['markdown'], 'onlyMainContent': True})
             text = data.get('markdown') if data else None
-            ok = isinstance(text, str) and bool(text.strip())
+            ok = data is not None and isinstance(text, str) and bool(text.strip()) and not self.is_error_page(data, text)
             span.set_attribute('web.ok', ok)
             if not isinstance(text, str) or not ok:
                 return None
             span.set_attribute('web.characters', len(text))
         self.successes += 1
         return text[:constants.PAGE_CHARS]
+
+    @staticmethod
+    def is_error_page(data: dict[str, Any], text: str) -> bool:
+        """Sites that block automated readers often answer 200 with a short apology."""
+        metadata = data.get('metadata')
+        status = metadata.get('statusCode') if isinstance(metadata, dict) else None
+        if isinstance(status, int) and status >= 400:
+            return True
+        return len(text) < 600 and bool(re.search(
+            r'something went wrong|access denied|enable javascript|captcha|forbidden|page not found', text, re.IGNORECASE))
 
     @staticmethod
     def is_public(url: str) -> bool:
