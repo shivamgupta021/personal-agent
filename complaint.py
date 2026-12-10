@@ -18,8 +18,8 @@ from gmail.credentials import KeychainStore
 from gmail.errors import GmailError
 from gmail.service import GmailService
 from redress.gmail_draft import GmailDrafts
-from redress.runs import RunStore
-from redress.workflow import EMAIL, ComplaintWorkflow
+from redress.runs import Run, RunStore
+from redress.workflow import EMAIL, QUESTIONS, ComplaintWorkflow
 from redress.writer import Email
 from subscriptions.service import SubscriptionService
 
@@ -49,6 +49,31 @@ def read_complaint() -> str:
     return '\n'.join(iter(input, '.'))
 
 
+def ask(questions: list[str]) -> str:
+    print('\nI need a few more details:')
+    for number, question in enumerate(questions, 1):
+        print(f'  {number}. {question}')
+    print('Answer what you can. Finish with a line containing only a full stop.')
+    return '\n'.join(iter(input, '.'))
+
+
+def proceed(missing: list[str]) -> None:
+    print('\nOkay, preparing your complaint.')
+    if missing:
+        print('Still unknown: ' + '; '.join(missing))
+
+
+def print_spend(run: Run) -> None:
+    questions, email = run.read(QUESTIONS), run.read(EMAIL)
+    spends = (questions['spend'] if questions else []) + ([email['spend']] if email else [])
+    if not spends:
+        return
+    costs = [spend['cost_usd'] for spend in spends]
+    cost = 'unknown' if None in costs else f'${sum(costs):.4f}'
+    print(f'Model calls: {len(spends)}. Tokens: {sum(s["input_tokens"] for s in spends)} in, '
+          f'{sum(s["output_tokens"] for s in spends)} out. Estimated cost: {cost}.')
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--file', type=Path, help='read the complaint from a text file')
@@ -59,7 +84,7 @@ async def main() -> None:
     os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
     subscription = SubscriptionService(ROOT / '.local' / 'chatgpt')
     store = RunStore(ROOT / '.local' / 'runs')
-    workflow = ComplaintWorkflow(store, subscription.model, gmail_drafts, approve)
+    workflow = ComplaintWorkflow(store, subscription.model, gmail_drafts, approve, ask, proceed)
     if options.resume:
         run = store.open(options.resume)
     else:
@@ -70,12 +95,7 @@ async def main() -> None:
     try:
         print(await workflow.resume(run))
     finally:
-        saved = run.read(EMAIL)
-        if saved:
-            spend = saved['spend']
-            cost = 'unknown' if spend['cost_usd'] is None else f'${spend["cost_usd"]:.4f}'
-            print(f'Tokens: {spend["input_tokens"]} in, {spend["output_tokens"]} out ({spend["model"]}). '
-                  f'Estimated cost: {cost}.')
+        print_spend(run)
 
 
 if __name__ == '__main__':
