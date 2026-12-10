@@ -14,6 +14,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
 from redress import constants
+from redress.settings import model_settings
 from redress.spend import Spend
 from redress.tracing import tracing
 from redress.web import Web
@@ -57,7 +58,7 @@ class ResearchPlanner:
         self.model_name = model.model_name
         self.agent: Agent[str, ResearchQuestions] = Agent(model, deps_type=str, output_type=ResearchQuestions,
             name='research_planner', instructions=(PROMPTS / 'plan_research.md').read_text(),
-            retries=constants.VALIDATION_RETRIES, model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
+            retries=constants.VALIDATION_RETRIES, model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
         self.agent.output_validator(keep_private)
 
     async def plan(self, case: dict[str, Any], customer_text: str) -> tuple[list[str], Spend]:
@@ -115,7 +116,7 @@ class Researcher:
         self.agent: Agent[Browsing, Answer] = Agent(model, deps_type=Browsing, output_type=Answer,
             name='researcher', instructions=(PROMPTS / 'research.md').read_text(),
             tools=[web_search, read_page], retries=constants.VALIDATION_RETRIES,
-            model_settings={'max_tokens': constants.RESEARCH_OUTPUT_TOKENS})
+            model_settings=model_settings(constants.RESEARCH_OUTPUT_TOKENS))
 
     async def research(self, question: str, web: Web) -> tuple[Answer, Spend]:
         browsing = Browsing(web)

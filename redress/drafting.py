@@ -13,6 +13,7 @@ from pydantic_ai.usage import UsageLimits
 
 from redress import constants
 from redress.facts import unsupported
+from redress.settings import model_settings
 from redress.spend import Spend
 from redress.tracing import tracing
 from redress.writer import EmailWriter
@@ -30,7 +31,7 @@ class Evaluator:
         self.model_name = model.model_name
         self.agent = Agent(model, output_type=Review, name='evaluator',
             instructions=(Path(__file__).parent / 'prompts' / 'evaluate_email.md').read_text(),
-            retries=constants.VALIDATION_RETRIES, model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
+            retries=constants.VALIDATION_RETRIES, model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
 
     async def review(self, payload: dict[str, Any]) -> tuple[Review, Spend]:
         result = await self.agent.run(json.dumps(payload),

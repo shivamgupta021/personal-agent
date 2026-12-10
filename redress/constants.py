@@ -1,4 +1,6 @@
 """Every limit for the complaint workflow."""
+from typing import Final
+
 
 MAX_COMPLAINT_CHARS = 8_000
 MAX_SUBJECT_CHARS = 200
@@ -36,3 +38,6 @@ EXTRACT_TIMEOUT_SECONDS = 60
 PASSING_SCORE = 8
 MAX_REVISIONS = 2  # Per round, after the first version.
 MAX_FEEDBACK_ROUNDS = 3
+
+# Ask for a summary of the model's reasoning, so a trace shows why it did something.
+REASONING_SUMMARY: Final = 'detailed'

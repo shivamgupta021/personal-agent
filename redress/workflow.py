@@ -91,13 +91,18 @@ class ComplaintWorkflow:
     async def prepare(self, run: Run, request: dict[str, Any]) -> dict[str, Any] | None:
         """Questions, research and the approved plan: everything the email is written from."""
         case = {'complaint': request['complaint'], 'receipts': request.get('receipts', [])}
-        with tracing.span('stage.questions', kind='chain'):
+        with tracing.span('stage.questions', kind='chain', inputs=case) as span:
             case['follow_up'] = await self.gather_details(run, case)
-        with tracing.span('stage.research', kind='chain'):
+            tracing.output(span, case['follow_up'])
+        with tracing.span('stage.research', kind='chain', inputs=case) as span:
             findings = await self.research(run, case)
-        with tracing.span('stage.plan', kind='chain') as span:
+            tracing.output(span, {'questions': (run.read(RESEARCH) or {}).get('questions'), 'findings': findings})
+        with tracing.span('stage.plan', kind='chain', inputs=findings) as span:
             plan = await self.agree_plan(run, case, request['recipient'], findings)
             span.set_attribute('plan.approved', plan is not None)
+            state = run.read(PLAN) or {}
+            tracing.output(span, {'versions': state.get('versions'), 'changes': state.get('changes'),
+                                  'approved': plan is not None})
         if plan is None:
             return None
         used = {i for ground in plan.grounds for i in ground.finding_ids}
@@ -116,7 +121,8 @@ class ComplaintWorkflow:
             rounds, material = state['rounds'], state['material']
             current = rounds[-1]
             if not finished(current['attempts']):
-                with tracing.span('stage.email', kind='chain') as span:
+                with tracing.span('stage.email', kind='chain',
+                        inputs={**material, 'feedback': current['feedback']}) as span:
                     # What a figure may come from: never the model's own plan wording.
                     case = material['case']
                     evidence = '\n'.join([case['complaint'], *(r['text'] for r in case['receipts']),
@@ -128,6 +134,7 @@ class ComplaintWorkflow:
                         await improve(model, material, evidence, current['feedback'], previous,
                                       current['attempts'], state['spend'], lambda: run.write(EMAILS, state))
                     span.set_attribute('email.versions', len(current['attempts']))
+                    tracing.output(span, current['attempts'])
             chosen = best(current['attempts'])
             warnings = list(chosen['fact_problems'])
             if chosen['review']['score'] < constants.PASSING_SCORE:
