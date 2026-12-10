@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import shlex
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -19,8 +20,9 @@ from gmail.errors import GmailError
 from gmail.service import GmailService
 from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
+from redress.tracing import tracing
 from redress.web import Web
-from redress.workflow import EMAIL, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
+from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
 from redress.writer import Email
 from subscriptions.service import SubscriptionService
 
@@ -69,9 +71,12 @@ class Terminal:
         changes = ', or describe what to change' if can_change else ' (no more changes left)'
         return input(f'Type y to approve{changes}. Enter to stop: ')
 
-    def approve(self, recipient: str, email: Email) -> bool:
+    def approve(self, recipient: str, email: Email, warnings: list[str], can_change: bool) -> str:
         print(f'\nTo: {recipient or "(add it in Gmail)"}\nSubject: {email.subject}\n\n{email.body}\n')
-        return input('Save this as a Gmail draft? [y/N] ').strip().lower() == 'y'
+        if warnings:
+            print('Check these before accepting:\n' + '\n'.join(f'- {w}' for w in warnings))
+        changes = ', or describe what to change' if can_change else ' (no more changes left)'
+        return input(f'Type y to save as a Gmail draft{changes}. Enter to stop: ')
 
 
 def read_complaint() -> str:
@@ -80,10 +85,7 @@ def read_complaint() -> str:
 
 
 def print_spend(run: Run) -> None:
-    spends = [spend for stage in (QUESTIONS, RESEARCH, PLAN) for spend in (run.read(stage) or {}).get('spend', [])]
-    email = run.read(EMAIL)
-    if email:
-        spends.append(email['spend'])
+    spends = [spend for stage in (QUESTIONS, RESEARCH, PLAN, EMAILS) for spend in (run.read(stage) or {}).get('spend', [])]
     if not spends:
         return
     costs = [spend['cost_usd'] for spend in spends]
@@ -96,10 +98,16 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--file', type=Path, help='read the complaint from a text file')
     parser.add_argument('--to', help="the company's email address; otherwise research looks for one")
+    parser.add_argument('--receipt', type=Path, action='append', help='a receipt file; repeat for more')
     parser.add_argument('--resume', metavar='RUN_ID', help='continue an earlier run')
     options = parser.parse_args()
     load_dotenv(ROOT / '.env', override=False)
     os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
+    if not tracing.configure():
+        print('Tracing is off: set the two Langfuse keys in .env to turn it on.')
+    elif not tracing.capture:
+        print('Tracing is on without content. To record prompts and emails in your local Langfuse, set '
+              'LANGFUSE_CAPTURE_CONTENT=true and LANGFUSE_CAPTURE_PRIVATE_CONTENT=true.')
     subscription = SubscriptionService(ROOT / '.local' / 'chatgpt')
     store = RunStore(ROOT / '.local' / 'runs')
     workflow = ComplaintWorkflow(store, subscription.model, web, gmail_drafts, Terminal())
@@ -108,12 +116,20 @@ async def main() -> None:
     else:
         complaint = options.file.read_text() if options.file else read_complaint()
         recipient = options.to if options.to is not None else input("Company's email (Enter to let research look): ")
-        run = workflow.start(complaint, recipient)
+        receipts = options.receipt
+        if receipts is None:
+            typed = input('Receipt files (drag them here, Enter for none): ')
+            receipts = [Path(part) for part in shlex.split(typed)]
+        run = workflow.start(complaint, recipient, receipts)
     print(f'Run {run.id}. To continue later: uv run python complaint.py --resume {run.id}')
     try:
         print(await workflow.resume(run))
     finally:
         print_spend(run)
+        base = os.getenv('TELEGRAM_TRACE_BASE_URL', '').rstrip('/')
+        if workflow.trace_id and tracing.provider:
+            print(f'Trace: {base}/{workflow.trace_id}' if base else f'Trace id: {workflow.trace_id}')
+        tracing.close()
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ from pydantic_ai.usage import UsageLimits
 
 from redress import constants
 from redress.spend import Spend
+from redress.tracing import tracing
 from redress.web import Web
 
 PROMPTS = Path(__file__).parent / 'prompts'
@@ -59,9 +60,8 @@ class ResearchPlanner:
             retries=constants.VALIDATION_RETRIES, model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
         self.agent.output_validator(keep_private)
 
-    async def plan(self, complaint: str, follow_up: list[dict[str, object]]) -> tuple[list[str], Spend]:
-        case = json.dumps({'complaint': complaint, 'follow_up': follow_up})
-        result = await self.agent.run(case, deps=case,
+    async def plan(self, case: dict[str, Any], customer_text: str) -> tuple[list[str], Spend]:
+        result = await self.agent.run(json.dumps(case), deps=customer_text,
             usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
             timeout=constants.MODEL_TIMEOUT_SECONDS)
         return result.output.research_questions, Spend.of(self.model_name, result.usage)
@@ -134,7 +134,10 @@ async def research_all(researcher: Researcher, questions: list[str], web: Web,
     """Research in parallel, saving each answer as it arrives. Return the questions that failed."""
     async def one(question: str) -> str:
         try:
-            answer, spend = await researcher.research(question, web)
+            with tracing.span('researcher', kind='agent', inputs=question) as span:
+                answer, spend = await researcher.research(question, web)
+                span.set_attribute('research.findings', len(answer.findings))
+                tracing.output(span, answer.model_dump())
         except Exception:
             return question  # One failed researcher must not lose the others' paid work.
         await done(question, answer.model_dump(), asdict(spend))

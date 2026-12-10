@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import Agent
@@ -28,9 +28,8 @@ class Orchestrator:
             name='orchestrator', retries=constants.VALIDATION_RETRIES,
             model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
 
-    async def decide(self, complaint: str, follow_up: list[dict[str, object]], *, can_ask: bool) -> tuple[Decision, Spend]:
-        result = await self.agent.run(
-            json.dumps({'complaint': complaint, 'follow_up': follow_up, 'can_ask': can_ask}),
+    async def decide(self, case: dict[str, Any], *, can_ask: bool) -> tuple[Decision, Spend]:
+        result = await self.agent.run(json.dumps({**case, 'can_ask': can_ask}),
             usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
             timeout=constants.MODEL_TIMEOUT_SECONDS)
         return result.output, Spend.of(self.model_name, result.usage)

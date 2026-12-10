@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx2
 
 from redress import constants
+from redress.tracing import tracing
 
 
 class Web:
@@ -16,10 +17,14 @@ class Web:
         self.successes = 0
 
     async def search(self, query: str) -> list[dict[str, str]] | None:
-        data = await self._post('/v2/search', {'query': query[:300], 'limit': constants.SEARCH_RESULTS})
-        results = data.get('web') if data else None
-        if not isinstance(results, list):
-            return None
+        with tracing.span('web.search', kind='tool', inputs=query) as span:
+            data = await self._post('/v2/search', {'query': query[:300], 'limit': constants.SEARCH_RESULTS})
+            results = data.get('web') if data else None
+            span.set_attribute('web.ok', isinstance(results, list))
+            if not isinstance(results, list):
+                return None
+            span.set_attribute('web.results', len(results))
+            tracing.output(span, [item.get('url') for item in results if isinstance(item, dict)])
         self.successes += 1
         return [{'url': str(item.get('url', '')), 'title': str(item.get('title', ''))[:200],
                  'description': str(item.get('description', ''))[:500]}
@@ -28,10 +33,14 @@ class Web:
     async def read(self, url: str) -> str | None:
         if not self.is_public(url):
             return None
-        data = await self._post('/v2/scrape', {'url': url, 'formats': ['markdown'], 'onlyMainContent': True})
-        text = data.get('markdown') if data else None
-        if not isinstance(text, str) or not text.strip():
-            return None
+        with tracing.span('web.read', kind='tool', inputs=url) as span:
+            data = await self._post('/v2/scrape', {'url': url, 'formats': ['markdown'], 'onlyMainContent': True})
+            text = data.get('markdown') if data else None
+            ok = isinstance(text, str) and bool(text.strip())
+            span.set_attribute('web.ok', ok)
+            if not isinstance(text, str) or not ok:
+                return None
+            span.set_attribute('web.characters', len(text))
         self.successes += 1
         return text[:constants.PAGE_CHARS]
 

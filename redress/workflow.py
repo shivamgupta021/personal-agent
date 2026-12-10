@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import asdict
+from pathlib import Path
 import re
 from typing import Any, Protocol
 
@@ -10,15 +11,18 @@ from pydantic_ai.models import Model
 
 from gmail.errors import DraftOutcomeUnknown, GmailError
 from redress import constants
+from redress.drafting import best, finished, improve
 from redress.gmail_draft import GmailDrafts
 from redress.orchestrator import Orchestrator
 from redress.plan import Plan, PlanWriter
 from redress.research import ResearchPlanner, Researcher, research_all
+from redress.receipts import read_receipt
 from redress.runs import Run, RunStore
+from redress.tracing import tracing
 from redress.web import Web
-from redress.writer import Email, EmailWriter
+from redress.writer import Email
 
-COMPLAINT, QUESTIONS, EMAIL, APPROVAL, DRAFT = '1_complaint', '1_questions', '2_email', '3_approval', '4_draft'
+COMPLAINT, QUESTIONS, EMAILS, APPROVAL, DRAFT = '1_complaint', '1_questions', '2_emails', '3_approval', '4_draft'
 RESEARCH, PLAN = '2_research', '2_plan'
 
 
@@ -29,7 +33,8 @@ class Customer(Protocol):
     def say(self, message: str) -> None: ...
     def review_plan(self, plan: str, can_change: bool) -> str:
         """Return "y" to approve, "" to stop, or the changes wanted."""
-    def approve(self, recipient: str, email: Email) -> bool: ...
+    def approve(self, recipient: str, email: Email, warnings: list[str], can_change: bool) -> str:
+        """Return "y" to save it as a draft, "" to stop, or what to change."""
 
 
 class ComplaintWorkflow:
@@ -41,15 +46,19 @@ class ComplaintWorkflow:
         self.web = web
         self.drafts = drafts
         self.customer = customer
+        self.trace_id = ''
 
-    def start(self, complaint: str, recipient: str = '') -> Run:
-        complaint, recipient = complaint.strip(), recipient.strip()
+    def start(self, complaint: str, recipient: str = '', receipts: list[Path] | None = None) -> Run:
+        complaint, recipient, receipts = complaint.strip(), recipient.strip(), receipts or []
         if not complaint or len(complaint) > constants.MAX_COMPLAINT_CHARS:
             raise ValueError(f'Describe the complaint in 1 to {constants.MAX_COMPLAINT_CHARS} characters.')
         if recipient and not re.fullmatch(r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+', recipient):
             raise ValueError('Give one email address, or leave it blank.')
+        if len(receipts) > constants.MAX_RECEIPTS:
+            raise ValueError(f'Attach at most {constants.MAX_RECEIPTS} receipts.')
+        read = [read_receipt(path) for path in receipts]
         run = self.store.create()
-        run.write(COMPLAINT, {'complaint': complaint, 'recipient': recipient})
+        run.write(COMPLAINT, {'complaint': complaint, 'recipient': recipient, 'receipts': read})
         return run
 
     async def resume(self, run: Run) -> str:
@@ -57,37 +66,93 @@ class ComplaintWorkflow:
         request = run.read(COMPLAINT)
         if request is None:
             raise LookupError('This run has no complaint saved.')
+        with tracing.span('complaint.run', kind='chain', inputs=request, **{
+                'langfuse.session.id': run.id, 'langfuse.trace.name': 'complaint'}) as span:
+            context = span.get_span_context()
+            self.trace_id = format(context.trace_id, '032x') if context.is_valid else ''
+            outcome = await self._resume(run, request)
+            tracing.output(span, outcome)
+            return outcome
+
+    async def _resume(self, run: Run, request: dict[str, Any]) -> str:
         approved = run.read(APPROVAL)
         if approved is None:
-            saved = run.read(EMAIL)
-            if saved is None:
-                follow_up = await self.gather_details(run, request['complaint'])
-                findings = await self.research(run, request['complaint'], follow_up)
-                plan = await self.agree_plan(run, request, follow_up, findings)
-                if plan is None:
+            state = run.read(EMAILS)
+            if state is None:
+                state = await self.prepare(run, request)
+                if state is None:
                     return 'Plan not approved. No email was written.'
-                used = {i for ground in plan.grounds for i in ground.finding_ids}
-                async with self.model() as model:
-                    email, spend = await EmailWriter(model).write({'complaint': request['complaint'],
-                        'follow_up': follow_up, 'plan': plan.model_dump(include={'situation', 'ask_for', 'grounds'}),
-                        'sources': [f for f in findings if f['id'] in used]})
-                saved = {'email': email.model_dump(), 'spend': asdict(spend),
-                         'recipient': request['recipient'] or plan.send_to}
-                run.write(EMAIL, saved)
-            recipient = saved.get('recipient', request['recipient'])
-            if not self.customer.approve(recipient, Email.model_validate(saved['email'])):
+            approved = await self.agree_email(run, state)
+            if approved is None:
                 return 'Not approved. Nothing was saved to Gmail.'
-            # The approved copy is what gets drafted, even if earlier files change.
-            approved = {'recipient': recipient, **saved['email']}
             run.write(APPROVAL, approved)
         return self.save_draft(run, approved)
 
-    async def research(self, run: Run, complaint: str, follow_up: list[dict[str, object]]) -> list[dict[str, Any]]:
+    async def prepare(self, run: Run, request: dict[str, Any]) -> dict[str, Any] | None:
+        """Questions, research and the approved plan: everything the email is written from."""
+        case = {'complaint': request['complaint'], 'receipts': request.get('receipts', [])}
+        with tracing.span('stage.questions', kind='chain'):
+            case['follow_up'] = await self.gather_details(run, case)
+        with tracing.span('stage.research', kind='chain'):
+            findings = await self.research(run, case)
+        with tracing.span('stage.plan', kind='chain') as span:
+            plan = await self.agree_plan(run, case, request['recipient'], findings)
+            span.set_attribute('plan.approved', plan is not None)
+        if plan is None:
+            return None
+        used = {i for ground in plan.grounds for i in ground.finding_ids}
+        state = {'material': {'case': case,
+                              'plan': plan.model_dump(include={'situation', 'ask_for', 'grounds'}),
+                              'sources': [f for f in findings if f['id'] in used]},
+                 'plan_changes': (run.read(PLAN) or {}).get('changes', []),
+                 'recipient': request['recipient'] or plan.send_to,
+                 'rounds': [{'feedback': '', 'attempts': []}], 'spend': []}
+        run.write(EMAILS, state)
+        return state
+
+    async def agree_email(self, run: Run, state: dict[str, Any]) -> dict[str, str] | None:
+        """Show the reviewed email until you accept it, stop, or run out of feedback rounds."""
+        while True:
+            rounds, material = state['rounds'], state['material']
+            current = rounds[-1]
+            if not finished(current['attempts']):
+                with tracing.span('stage.email', kind='chain') as span:
+                    # What a figure may come from: never the model's own plan wording.
+                    case = material['case']
+                    evidence = '\n'.join([case['complaint'], *(r['text'] for r in case['receipts']),
+                        *(item['answer'] for item in case['follow_up']), *state['plan_changes'],
+                        *(item['feedback'] for item in rounds),
+                        *(text for s in material['sources'] for text in (s['quote'], s['url']))])
+                    previous = best(rounds[-2]['attempts'])['email'] if len(rounds) > 1 else None
+                    async with self.model() as model:
+                        await improve(model, material, evidence, current['feedback'], previous,
+                                      current['attempts'], state['spend'], lambda: run.write(EMAILS, state))
+                    span.set_attribute('email.versions', len(current['attempts']))
+            chosen = best(current['attempts'])
+            warnings = list(chosen['fact_problems'])
+            if chosen['review']['score'] < constants.PASSING_SCORE:
+                warnings += chosen['review']['problems']
+            can_change = len(rounds) <= constants.MAX_FEEDBACK_ROUNDS
+            reply = self.customer.approve(state['recipient'], Email.model_validate(chosen['email']),
+                                          warnings, can_change).strip()
+            if reply.casefold() == 'y':
+                # The approved copy is what gets drafted, even if earlier files change.
+                return {'recipient': state['recipient'], **chosen['email']}
+            if not reply or not can_change:
+                return None
+            if len(reply) > constants.MAX_COMPLAINT_CHARS:
+                raise ValueError('That is too long. Resume the run and shorten it.')
+            rounds.append({'feedback': reply, 'attempts': []})
+            run.write(EMAILS, state)
+
+    async def research(self, run: Run, case: dict[str, Any]) -> list[dict[str, Any]]:
         """Return the checked findings, numbered so the plan can cite them."""
         state = run.read(RESEARCH)
         if state is None:
             async with self.model() as model:
-                questions, spend = await ResearchPlanner(model).plan(complaint, follow_up)
+                private = '\n'.join([case['complaint'], *(r['text'] for r in case['receipts']),
+                                     *(item['answer'] for item in case['follow_up'])])
+                questions, spend = await ResearchPlanner(model).plan(case, private)
             state = {'questions': questions, 'answers': {}, 'spend': [asdict(spend)], 'complete': False}
             run.write(RESEARCH, state)
         if not state['complete']:
@@ -114,7 +179,7 @@ class ComplaintWorkflow:
         found = [f for q in state['questions'] for f in state['answers'].get(q, {}).get('findings', [])]
         return [{'id': number, **finding} for number, finding in enumerate(found, 1)]
 
-    async def agree_plan(self, run: Run, request: dict[str, str], follow_up: list[dict[str, object]],
+    async def agree_plan(self, run: Run, case: dict[str, Any], recipient: str,
                          findings: list[dict[str, Any]]) -> Plan | None:
         """Show the plan until you approve it, stop, or run out of changes."""
         state = run.read(PLAN) or {'versions': [], 'changes': [], 'approved': False, 'spend': []}
@@ -123,7 +188,7 @@ class ComplaintWorkflow:
             if len(versions) == len(changes):  # A first plan, or a change not yet applied.
                 async with self.model() as model:
                     plan, spend = await PlanWriter(model).write({
-                        'complaint': request['complaint'], 'follow_up': follow_up, 'findings': findings,
+                        **case, 'findings': findings,
                         'previous_plan': versions[-1] if versions else None, 'changes': changes})
                 versions.append(plan.model_dump())
                 state['spend'].append(asdict(spend))
@@ -132,7 +197,7 @@ class ComplaintWorkflow:
             if state['approved']:
                 return plan
             can_change = len(changes) < constants.MAX_PLAN_CHANGES
-            reply = self.customer.review_plan(plan.render(findings, request['recipient']), can_change).strip()
+            reply = self.customer.review_plan(plan.render(findings, recipient), can_change).strip()
             if not reply:
                 return None
             if reply.casefold() == 'y':
@@ -145,7 +210,7 @@ class ComplaintWorkflow:
                 return None
             run.write(PLAN, state)
 
-    async def gather_details(self, run: Run, complaint: str) -> list[dict[str, object]]:
+    async def gather_details(self, run: Run, case: dict[str, Any]) -> list[dict[str, object]]:
         """Ask until the orchestrator has enough or the round limit is reached."""
         state = run.read(QUESTIONS) or {'rounds': [], 'ready': False, 'missing': [], 'spend': []}
         rounds = state['rounds']
@@ -154,7 +219,7 @@ class ComplaintWorkflow:
                 can_ask = len(rounds) < constants.MAX_QUESTION_ROUNDS
                 # The session closes before waiting on you, so nothing is held open.
                 async with self.model() as model:
-                    decision, spend = await Orchestrator(model).decide(complaint, rounds, can_ask=can_ask)
+                    decision, spend = await Orchestrator(model).decide({**case, 'follow_up': rounds}, can_ask=can_ask)
                 state['spend'].append(asdict(spend))
                 state['missing'] = decision.missing
                 if can_ask and decision.questions:
@@ -179,7 +244,7 @@ class ComplaintWorkflow:
             return ('An earlier attempt was not confirmed. Check Gmail Drafts. If it is not there, '
                     f'delete {run.directory / (DRAFT + ".json")} and resume.')
         try:
-            with self.drafts() as drafts:
+            with tracing.span('gmail.create_draft', kind='tool', inputs=approved), self.drafts() as drafts:
                 identifier = drafts.create(approved['recipient'], approved['subject'], approved['body'])
         except DraftOutcomeUnknown:
             run.write(DRAFT, {'status': 'unknown'})

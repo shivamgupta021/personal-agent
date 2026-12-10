@@ -12,15 +12,18 @@ from typing import Any
 
 import httpx2
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from gmail.credentials import Connection
 from gmail.errors import DraftOutcomeUnknown, GmailError
+from redress.facts import unsupported
 from redress.gmail_draft import GmailDrafts
 from redress.research import private_terms
 from redress.runs import RunStore
+from redress.tracing import tracing
 from redress.web import Web
 from redress.workflow import ComplaintWorkflow
 from redress.writer import Email
@@ -49,6 +52,11 @@ class Harness:
         self.reviews = ['y']  # Replies to the plan, in order; then "y".
         self.plans: list[str] = []
         self.web_up = True
+        self.scores: list[int] = []  # The evaluator's scores, in order; then 9.
+        self.bodies: list[str] = []  # What the writer writes, in order.
+        self.email_replies: list[str] = []
+        self.warnings: list[str] = []
+        self.shown: list[str] = []
         self.quote = 'Refunds for cancelled orders are paid within 7 days. Write to help@shop.example.'
         self.workflow = ComplaintWorkflow(RunStore(root), self.model, self.web, self.drafts, self)
 
@@ -73,9 +81,13 @@ class Harness:
         elif 'ask_for' in fields:
             output = {'situation': 'Nothing arrived.', 'ask_for': 'A refund', 'send_to': 'help@shop.example',
                       'grounds': [{'reason': 'Refunds are due in 7 days', 'finding_ids': [1, 99]}]}
+        elif 'score' in fields:
+            score = self.scores.pop(0) if self.scores else 9
+            output = {'score': score, 'problems': [] if score >= 8 else ['Be firmer.']}
         else:
             self.written_from = json.loads(str(messages[0].parts[-1].content))  # type: ignore[union-attr]
-            output = {'subject': 'Refund\nplease', 'body': 'I paid 500 and got nothing.'}
+            body = self.bodies.pop(0) if self.bodies else 'Nothing arrived.'
+            output = {'subject': 'Refund\nplease', 'body': body}
         return ModelResponse(parts=[ToolCallPart(tool.name, output)])
 
     @asynccontextmanager
@@ -108,8 +120,12 @@ class Harness:
         with httpx2.Client(transport=httpx2.MockTransport(respond)) as http:
             yield GmailDrafts(connection, http)
 
-    def approve(self, recipient: str, email: Email) -> bool:
-        return self.answer
+    def approve(self, recipient: str, email: Email, warnings: list[str], can_change: bool) -> str:
+        self.shown.append(email.body)
+        self.warnings = warnings
+        if self.email_replies:
+            return self.email_replies.pop(0)
+        return 'y' if self.answer else ''
 
 
 def test_approved_email_becomes_one_unsent_draft(tmp_path: Path) -> None:
@@ -205,7 +221,7 @@ def test_answers_reach_the_writer_and_rounds_are_capped(tmp_path: Path) -> None:
     asyncio.run(harness.workflow.resume(harness.workflow.start('Flight cancelled.')))
 
     assert harness.asked == [['Which airline?'], ['How much?']]
-    assert [item['answer'] for item in harness.written_from['follow_up']] == ['Acme Air', '500']
+    assert [item['answer'] for item in harness.written_from['case']['follow_up']] == ['Acme Air', '500']
 
 
 def test_stopping_at_a_question_resumes_without_asking_the_model_again(tmp_path: Path) -> None:
@@ -221,6 +237,64 @@ def test_stopping_at_a_question_resumes_without_asking_the_model_again(tmp_path:
 
     assert harness.asked == [['Which airline?'], ['Which airline?']]
     assert harness.model_sessions == 6
+
+
+def test_weak_email_is_revised_at_most_twice(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.scores = [3, 4, 5, 6]
+    asyncio.run(harness.workflow.resume(harness.workflow.start('Nothing arrived.')))
+
+    assert harness.scores == [6]  # Three versions were scored, then code stopped.
+    assert harness.warnings == ['Be firmer.']
+
+
+def test_an_invented_amount_is_sent_back_to_the_writer(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    receipt = tmp_path / 'receipt.txt'
+    receipt.write_text('Total paid Rs 1,499.00 on 03/03/2026, order AC-1001')
+    harness.bodies = ['You owe me 9999.', 'I paid Rs 1499 on 3 March, order AC-1001.']
+
+    asyncio.run(harness.workflow.resume(harness.workflow.start('Nothing arrived.', receipts=[receipt])))
+
+    assert harness.shown == ['I paid Rs 1499 on 3 March, order AC-1001.']
+    assert not harness.warnings
+    assert harness.written_from['problems_to_fix'] == ['The number 9999 is not in your details or the sources.']
+
+
+def test_email_feedback_rounds_are_capped_and_may_add_facts(tmp_path: Path) -> None:
+    harness = Harness(tmp_path)
+    harness.email_replies = ['I paid 750', 'two', 'three', 'four', 'five']
+    harness.bodies = ['Nothing arrived.', 'I paid 750.']
+    outcome = asyncio.run(harness.workflow.resume(harness.workflow.start('Nothing arrived.')))
+
+    assert 'Not approved' in outcome and len(harness.shown) == 4
+    assert harness.shown[1] == 'I paid 750.'
+    assert not harness.requests
+
+
+def test_unsupported_figures_are_reported() -> None:
+    evidence = 'Paid Rs 6,200 on 2 March. Write to help@shop.example'
+    assert not unsupported('I paid 6200.00 on March 2nd. help@shop.example', evidence)
+    assert len(unsupported('Pay 7000 by 5 April, ref ZZ99, to x@other.example', evidence)) == 6  # 7000, 5, April, ZZ99 (twice over), the address
+
+
+def test_a_run_is_traced_without_content_unless_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv('LANGFUSE_CAPTURE_CONTENT', raising=False)
+    exporter = InMemorySpanExporter()
+    tracing.configure(exporter)
+    try:
+        harness = Harness(tmp_path)
+        asyncio.run(harness.workflow.resume(harness.workflow.start('Nothing arrived.')))
+        assert tracing.provider is not None
+        tracing.provider.force_flush()
+        spans = exporter.get_finished_spans()
+    finally:
+        tracing.close()
+
+    names = {span.name for span in spans}
+    assert {'complaint.run', 'stage.research', 'researcher', 'web.read', 'checks.facts', 'gmail.create_draft'} <= names
+    assert len({span.context.trace_id for span in spans if span.context}) == 1
+    assert 'Nothing arrived' not in json.dumps([dict(span.attributes or {}) for span in spans], default=str)
 
 
 def test_order_references_are_kept_out_of_web_searches() -> None:
