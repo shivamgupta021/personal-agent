@@ -10,6 +10,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
+from redress.reasoned import Reasoned
 from redress import constants
 from redress.settings import model_settings
 from redress.spend import Spend
@@ -20,7 +21,7 @@ class Ground(BaseModel):
     finding_ids: list[int] = Field(min_length=1, max_length=5)
 
 
-class Plan(BaseModel):
+class Plan(Reasoned):
     situation: str = Field(min_length=1, max_length=800)
     ask_for: str = Field(min_length=1, max_length=500)
     send_to: str = Field(default='', max_length=320)

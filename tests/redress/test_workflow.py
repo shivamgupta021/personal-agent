@@ -19,6 +19,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from gmail.credentials import Connection
 from gmail.errors import DraftOutcomeUnknown, GmailError
+from redress.drafting import Review
 from redress.facts import unsupported
 from redress.gmail_draft import GmailDrafts
 from redress.research import private_terms
@@ -74,7 +75,7 @@ class Harness:
             output = {'research_questions': ['What is the Shop refund policy?', 'How do I complain to Shop?']}
         elif 'findings' in fields:
             if len(messages) == 1:  # First turn: the researcher chooses to read a page.
-                return ModelResponse(parts=[ToolCallPart('read_page', {'url': 'https://shop.example/refunds'})])
+                return ModelResponse(parts=[ToolCallPart('read_page', {'why': 'to check', 'url': 'https://shop.example/refunds'})])
             finding = {'claim': 'Refunds take 7 days', 'url': 'https://shop.example/refunds'}
             output = {'findings': [{**finding, 'quote': self.quote},
                                    {**finding, 'quote': 'You are also owed double your money back.'}]}
@@ -312,3 +313,9 @@ def test_order_references_are_kept_out_of_web_searches() -> None:
 def test_bad_input_is_refused(tmp_path: Path, complaint: str, recipient: str) -> None:
     with pytest.raises(ValueError):
         Harness(tmp_path).workflow.start(complaint, recipient)
+
+
+def test_reasoning_is_asked_for_first_and_not_saved() -> None:
+    schema = Review.model_json_schema()
+    assert schema['required'][0] == 'reasoning' and next(iter(schema['properties'])) == 'reasoning'
+    assert 'reasoning' not in Review(reasoning='why', score=9).model_dump()

@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
+from redress.reasoned import Reasoned
 from redress import constants
 from redress.settings import model_settings
 from redress.spend import Spend
@@ -17,7 +18,7 @@ INSTRUCTIONS = Path(__file__).parent / 'prompts' / 'gather_details.md'
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
 
-class Decision(BaseModel):
+class Decision(Reasoned):
     questions: list[Line] = Field(default_factory=list, max_length=constants.MAX_QUESTIONS_PER_ROUND)
     missing: list[Line] = Field(default_factory=list, max_length=constants.MAX_MISSING_ITEMS)
 

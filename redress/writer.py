@@ -9,6 +9,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
+from redress.reasoned import Reasoned
 from redress import constants
 from redress.settings import model_settings
 from redress.spend import Spend
@@ -16,7 +17,7 @@ from redress.spend import Spend
 INSTRUCTIONS = Path(__file__).parent / 'prompts' / 'write_email.md'
 
 
-class Email(BaseModel):
+class Email(Reasoned):
     subject: str = Field(min_length=1, max_length=constants.MAX_SUBJECT_CHARS)
     body: str = Field(min_length=1, max_length=constants.MAX_BODY_CHARS)
 
