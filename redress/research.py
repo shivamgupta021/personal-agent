@@ -24,6 +24,7 @@ Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10
 class ResearchQuestions(BaseModel):
     research_questions: list[Question] = Field(
         min_length=constants.MIN_RESEARCH_QUESTIONS, max_length=constants.MAX_RESEARCH_QUESTIONS)
+    product_model: str = Field(default='', max_length=40)  # The one code a search may carry.
 
 
 class Finding(BaseModel):
@@ -43,10 +44,19 @@ def private_terms(customer_text: str) -> set[str]:
         r'[^\s,;"\']+@[^\s,;"\']+|\d{6,}|\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z]{2})[\w-]{5,}\b', customer_text)}
 
 
+def searchable(model: str, customer_text: str) -> str:
+    """A product model may be searched, unless the customer's text labels it as their own reference."""
+    labelled = re.search(constants.REFERENCE_LABEL + re.escape(model), customer_text, re.IGNORECASE)
+    if labelled or not re.fullmatch(r'(?=.*[A-Za-z])[\w-]+', model):
+        return ''
+    return model.casefold()
+
+
 def keep_private(ctx: RunContext[str], output: ResearchQuestions) -> ResearchQuestions:
     """The questions become web searches, so the customer's identifiers must not be in them."""
     questions = ' '.join(output.research_questions).casefold()
-    if any(term in questions for term in private_terms(ctx.deps)):
+    private = private_terms(ctx.deps) - {searchable(output.product_model, ctx.deps)}
+    if any(term in questions for term in private):
         raise ModelRetry('Remove emails, phone numbers and booking or order references.')
     return output
 

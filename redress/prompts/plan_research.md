@@ -11,4 +11,9 @@ file the complaint.
 
 The questions leave this computer as web searches. Name the company, the type of
 product or service, the problem and the country. Never include a person's name,
-email, phone number, address, booking or order reference, or account number.
+email, phone number, address, booking or order reference, serial number or
+account number.
+
+A product's model name or number is allowed, and often finds the right warranty
+or known fault. If a question uses one, copy it into `product_model`. Leave that
+empty otherwise. Never put a reference or serial number there.

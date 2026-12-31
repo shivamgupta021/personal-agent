@@ -46,4 +46,7 @@ MAX_FEEDBACK_ROUNDS = 3
 # Ask for a summary of the model's reasoning, so a trace shows why it did something.
 REASONING_SUMMARY: Final = 'detailed'
 
+# A code right after one of these words is the customer's own, never a product model.
+REFERENCE_LABEL = (r'\b(?:order|booking|invoice|pnr|reference|ref|ticket|transaction|serial|account)'
+                   r'(?:\s*(?:no|number|id|code))?\.?\s*(?:is\s+)?[:#-]*\s*')
 EMAIL_PATTERN = r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+'
