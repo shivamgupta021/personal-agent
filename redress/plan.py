@@ -37,7 +37,7 @@ class Plan(BaseModel):
     def render(self, findings: list[dict[str, Any]], recipient: str) -> str:
         urls = {finding['id']: finding['url'] for finding in findings}
         lines = ['PLAN', '', f'What happened: {self.situation}', f'What we ask for: {self.ask_for}',
-                 f'Send to: {recipient or self.send_to or "no email address found; add it in Gmail"}']
+                 f'Send to: {recipient or self.send_to or "no email address found; type one now, or add it in Gmail"}']
         if self.how_to_file:
             lines.append(f'How to file: {self.how_to_file}')
         lines += ['', 'Why:']
