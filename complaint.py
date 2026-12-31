@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import readline  # noqa: F401  # Arrow keys, and lines longer than the terminal limit.
 import shlex
 import sys
 from collections.abc import AsyncIterator, Iterator
@@ -20,10 +21,10 @@ from gmail.errors import GmailError
 from gmail.service import GmailService
 from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
+from redress.terminal import SKIP, Terminal, ask_complaint, ask_recipient, read_answer
 from redress.tracing import tracing
 from redress.web import Web
 from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
-from redress.writer import Email
 from subscriptions.service import SubscriptionService
 
 ROOT = Path(__file__).resolve().parent
@@ -51,39 +52,6 @@ async def web() -> AsyncIterator[Web]:
         yield Web(client)
 
 
-def read_lines() -> str:
-    return '\n'.join(iter(input, '.')).strip()
-
-
-class Terminal:
-    def ask(self, questions: list[str]) -> str:
-        print('\nI need a few more details:')
-        for number, question in enumerate(questions, 1):
-            print(f'  {number}. {question}')
-        print('Answer what you can. Finish with a line containing only a full stop.')
-        return read_lines()
-
-    def say(self, message: str) -> None:
-        print(message)
-
-    def review_plan(self, plan: str, can_change: bool) -> str:
-        print(f'\n{plan}\n')
-        changes = ', or describe what to change' if can_change else ' (no more changes left)'
-        return input(f'Type y to approve{changes}. Enter to stop: ')
-
-    def approve(self, recipient: str, email: Email, warnings: list[str], can_change: bool) -> str:
-        print(f'\nTo: {recipient or "(add it in Gmail)"}\nSubject: {email.subject}\n\n{email.body}\n')
-        if warnings:
-            print('Check these before accepting:\n' + '\n'.join(f'- {w}' for w in warnings))
-        changes = ', or describe what to change' if can_change else ' (no more changes left)'
-        return input(f'Type y to save as a Gmail draft{changes}. Enter to stop: ')
-
-
-def read_complaint() -> str:
-    print('Describe the complaint. Finish with a line containing only a full stop.')
-    return read_lines()
-
-
 def print_spend(run: Run) -> None:
     spends = [spend for stage in (QUESTIONS, RESEARCH, PLAN, EMAILS) for spend in (run.read(stage) or {}).get('spend', [])]
     if not spends:
@@ -92,6 +60,22 @@ def print_spend(run: Run) -> None:
     cost = 'unknown' if None in costs else f'${sum(costs):.4f}'
     print(f'Model requests: {sum(s["requests"] for s in spends)}. Tokens: {sum(s["input_tokens"] for s in spends)} in, '
           f'{sum(s["output_tokens"] for s in spends)} out. Estimated cost: {cost}.')
+
+
+def new_run(workflow: ComplaintWorkflow, options: argparse.Namespace) -> Run:
+    """Ask for whatever the options did not give, and ask again about a bad file."""
+    complaint = options.file.read_text() if options.file else ask_complaint()
+    recipient = options.to if options.to is not None else ask_recipient()
+    if options.receipt is not None:
+        return workflow.start(complaint, recipient, options.receipt)
+    print('\nAny receipt or invoice? Drag the file here, or press Enter to skip.')
+    while True:
+        typed = read_answer()
+        try:
+            paths = [] if typed.casefold() in SKIP else [Path(part) for part in shlex.split(typed)]
+            return workflow.start(complaint, recipient, paths)
+        except (ValueError, OSError) as error:
+            print(f'{error}\nTry again, or press Enter to skip.')
 
 
 async def main() -> None:
@@ -111,16 +95,7 @@ async def main() -> None:
     subscription = SubscriptionService(ROOT / '.local' / 'chatgpt')
     store = RunStore(ROOT / '.local' / 'runs')
     workflow = ComplaintWorkflow(store, subscription.model, web, gmail_drafts, Terminal())
-    if options.resume:
-        run = store.open(options.resume)
-    else:
-        complaint = options.file.read_text() if options.file else read_complaint()
-        recipient = options.to if options.to is not None else input("Company's email (Enter to let research look): ")
-        receipts = options.receipt
-        if receipts is None:
-            typed = input('Receipt files (drag them here, Enter for none): ')
-            receipts = [Path(part) for part in shlex.split(typed)]
-        run = workflow.start(complaint, recipient, receipts)
+    run = store.open(options.resume) if options.resume else new_run(workflow, options)
     print(f'Run {run.id}. To continue later: uv run python complaint.py --resume {run.id}')
     try:
         print(await workflow.resume(run))

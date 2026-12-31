@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import io
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -23,6 +24,7 @@ from redress.facts import unsupported
 from redress.gmail_draft import GmailDrafts
 from redress.research import private_terms
 from redress.runs import RunStore
+from redress.terminal import Terminal, ask_recipient
 from redress.tracing import tracing
 from redress.web import Web
 from redress.workflow import ComplaintWorkflow
@@ -312,3 +314,18 @@ def test_order_references_are_kept_out_of_web_searches() -> None:
 def test_bad_input_is_refused(tmp_path: Path, complaint: str, recipient: str) -> None:
     with pytest.raises(ValueError):
         Harness(tmp_path).workflow.start(complaint, recipient)
+
+
+def test_a_bad_email_is_asked_again_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    replies = iter(['not-an-address', 'help@shop.example'])
+    monkeypatch.setattr('builtins.input', lambda _prompt: next(replies))
+    monkeypatch.setattr('sys.stdin', io.StringIO())
+    assert ask_recipient() == 'help@shop.example'
+
+
+def test_a_stray_enter_does_not_stop_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    replies = iter(['', 'no', 'shorter', 'yes'])
+    monkeypatch.setattr('builtins.input', lambda _prompt: next(replies))
+    monkeypatch.setattr('sys.stdin', io.StringIO())
+    assert Terminal().review_plan('plan', True) == 'shorter'
+    assert Terminal().review_plan('plan', True) == 'y'

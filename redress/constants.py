@@ -41,3 +41,5 @@ MAX_FEEDBACK_ROUNDS = 3
 
 # Ask for a summary of the model's reasoning, so a trace shows why it did something.
 REASONING_SUMMARY: Final = 'detailed'
+
+EMAIL_PATTERN = r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+'

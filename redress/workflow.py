@@ -52,7 +52,7 @@ class ComplaintWorkflow:
         complaint, recipient, receipts = complaint.strip(), recipient.strip(), receipts or []
         if not complaint or len(complaint) > constants.MAX_COMPLAINT_CHARS:
             raise ValueError(f'Describe the complaint in 1 to {constants.MAX_COMPLAINT_CHARS} characters.')
-        if recipient and not re.fullmatch(r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+', recipient):
+        if recipient and not re.fullmatch(constants.EMAIL_PATTERN, recipient):
             raise ValueError('Give one email address, or leave it blank.')
         if len(receipts) > constants.MAX_RECEIPTS:
             raise ValueError(f'Attach at most {constants.MAX_RECEIPTS} receipts.')
