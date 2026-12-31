@@ -1,21 +1,16 @@
 [project]
 name = "personal-agent"
 version = "0.1.0"
-description = "A terminal research agent using ChatGPT subscription access and local Firecrawl"
+description = "Turns a complaint into a researched, unsent Gmail draft"
 requires-python = ">=3.12"
 dependencies = [
-    "django==5.2.19",
     "google-auth-oauthlib>=1.5.0",
     "httpx2==2.16.2",
     "keyring>=25.7.0",
-    "langfuse==5.2.0",
     "genai-prices==0.2.3",
     "openai==3.52.0",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "opentelemetry-sdk==1.45.2",
-    "pillow>=12.0,<13",
-    "psycopg[binary]>=3.2,<4",
-    "pydantic-ai-harness==0.69.0",
     "pydantic-ai-slim[openai]==2.69.0",
     "python-dotenv==1.2.4",
 ]
@@ -24,13 +19,9 @@ dependencies = [
 dev = [
     "pytest==9.2.0",
     "mypy==2.4.1",
-    "django-stubs==5.2.9",
-    "types-requests==2.33.0.20261030",
-    "pytest-django>=4.11,<5",
 ]
 
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "config.test_settings"
 pythonpath = ["."]
 testpaths = ["tests"]
 
@@ -39,7 +30,7 @@ python_version = "3.12"
 explicit_package_bases = true
 strict = true
 untyped_calls_exclude = ["google", "google_auth_oauthlib", "keyring.backends.macOS"]
-files = ["attachments", "gmail", "grievances", "preferences", "conversations", "config", "core", "research", "subscriptions", "telegram_bot", "redress", "tests", "manage.py", "complaint.py"]
+files = ["gmail", "subscriptions", "redress", "tests", "complaint.py", "account.py"]
 
 [[tool.mypy.overrides]]
 module = ["google.*", "google_auth_oauthlib.*"]

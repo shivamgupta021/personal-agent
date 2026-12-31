@@ -6,7 +6,7 @@ The user prefers class-based, object-oriented Python. Apply this to the applicat
 
 - Give each class a clear responsibility: orchestration, tool execution, model transport, session authentication, credential storage, or presentation.
 - Keep related state and behavior together. Make the ownership of per-run state explicit; do not accidentally retain one turn's history or execution budget in a reusable service object.
-- Prefer composition and constructor injection. The research agent receives its model rather than constructing transport clients internally; additional tool abstractions can wait until real use cases need them.
+- Prefer composition and constructor injection. An agent receives its model rather than constructing transport clients internally; additional tool abstractions can wait until real use cases need them.
 - Use protocols for genuine interchangeable boundaries, where multiple implementations are actually used. Avoid speculative interfaces or inheritance hierarchies without a concrete need.
 - Keep schemas and execution rules with the tool that owns them. Do not expose shared mutable configuration directly.
 - Use typed data classes for small result/configuration records.
@@ -28,18 +28,17 @@ The user prefers class-based, object-oriented Python. Apply this to the applicat
 
 - Put policy limits, retries, and response-size defaults in `constants.py`; keep agent constructors focused on their actual dependencies.
 - Keep prompts separate from agent construction. Prefer framework-owned tracing state to duplicate application status models.
-- Configure native Pydantic AI instrumentation once in Django app startup, with content capture disabled by default and an explicit `LANGFUSE_CAPTURE_CONTENT` opt-in for local debugging. Use the standard OpenTelemetry exporter for Langfuse.
+- Configure native Pydantic AI instrumentation once, in `redress/tracing.py`, with content capture disabled by default and an explicit opt-in for local debugging. Use the standard OpenTelemetry exporter for Langfuse.
 - Use module loggers for progress and diagnostics. Reserve CLI prints for user-facing answers, model listings, and interactive sign-in instructions.
 - Use Pydantic AI's high-level `run()` unless the application actually needs control over graph nodes.
 - Convert recoverable HTTP failures into tool results at the service boundary. Let run failures reach the CLI for sanitized reporting; never log raw provider exceptions or tool arguments.
 
-- Organize features as Django apps. Management commands validate input and call application services; keep entry points thin.
 - Give code walkthroughs in chat when requested, rather than adding standalone walkthrough documents.
 
 ## Project layout
 
-- The rebuild lives in `redress/` and `complaint.py`: plain Python, no Django, one JSON file per stage under `.local/runs/`. The Django rules below apply only to the old code, until it is deleted.
-
-- Keep `manage.py`, `config/`, and Django application packages at the repository root. Do not add a `src/` wrapper or a package `__main__.py`.
-- Use `service.py` for an app's service module. Agent invocation stays behind the application service.
+- Plain Python, no web framework. `complaint.py` and `account.py` are the entry points and stay thin.
+- `redress/` is the workflow: code owns the order of steps, and each stage is saved as one JSON file under `.local/runs/`.
+- `gmail/` and `subscriptions/` hold the two sign-ins.
+- Keep packages at the repository root, without a `src/` wrapper.
 - Use framework-default tool scheduling unless a concrete requirement calls for an override.
