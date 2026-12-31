@@ -1,10 +1,11 @@
 """The command-line conversation. One press of Enter sends what you typed."""
 
 import os
-import re
 import select
+import shlex
 import sys
 import termios
+from pathlib import Path
 
 from redress import constants
 from redress.writer import Email
@@ -49,25 +50,17 @@ def ask_complaint() -> str:
         print(f'Please describe it in 1 to {constants.MAX_COMPLAINT_CHARS} characters.')
 
 
-def ask_recipient() -> str:
-    print("\nDo you have the company's support email? Type it, or press Enter and I'll look for it.")
-    while True:
-        reply = read_answer()
-        if reply.casefold() in SKIP:
-            return ''
-        if re.fullmatch(constants.EMAIL_PATTERN, reply):
-            return reply
-        print("That doesn't look like an email address. Type it again, or press Enter to skip.")
-
-
 class Terminal:
     def ask(self, questions: list[str]) -> str:
-        print("\nA few quick questions. Press Enter to skip any you can't answer.")
-        answers = []
-        for question in questions:
-            print(f'\n{question}')
-            answers.append(read_answer() or '(skipped)')
-        return '\n'.join(answers)
+        """Show them together, so one reply can answer several and nothing is typed twice."""
+        print('\nI still need a few things. Answer in one go, in any order, or press Enter to skip.')
+        print('\n'.join(f'{number}. {question}' for number, question in enumerate(questions, 1)))
+        return read_answer()
+
+    def ask_receipts(self) -> list[Path]:
+        print('\nA receipt or invoice would help here. Drag the file in, or press Enter if you have none.')
+        typed = read_answer()
+        return [] if typed.casefold() in SKIP else [Path(part) for part in shlex.split(typed)]
 
     def say(self, message: str) -> None:
         print(message)

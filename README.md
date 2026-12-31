@@ -14,6 +14,7 @@ You: complaint + receipts
  │
  ▼
 Orchestrator ──► asks questions (at most 2 rounds)
+        │        (asks for a receipt first, when one would help)
  │
  ▼
 Research planner ──► 2-3 questions ──► researchers, in parallel

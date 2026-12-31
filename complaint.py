@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import os
 import readline  # noqa: F401  # Arrow keys, and lines longer than the terminal limit.
-import shlex
 import shutil
 import sys
 from collections.abc import AsyncIterator, Iterator
@@ -19,7 +18,7 @@ from gmail.errors import GmailError
 from redress.accounts import ROOT, gmail_connection, subscription
 from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
-from redress.terminal import SKIP, Terminal, ask_complaint, ask_recipient, read_answer
+from redress.terminal import Terminal, ask_complaint
 from redress.tracing import tracing
 from redress.web import Browser, Tavily, Web
 from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
@@ -58,19 +57,8 @@ def print_spend(run: Run) -> None:
 
 
 def new_run(workflow: ComplaintWorkflow, options: argparse.Namespace) -> Run:
-    """Ask for whatever the options did not give, and ask again about a bad file."""
     complaint = options.file.read_text() if options.file else ask_complaint()
-    recipient = options.to if options.to is not None else ask_recipient()
-    if options.receipt is not None:
-        return workflow.start(complaint, recipient, options.receipt)
-    print('\nAny receipt or invoice? Drag the file here, or press Enter to skip.')
-    while True:
-        typed = read_answer()
-        try:
-            paths = [] if typed.casefold() in SKIP else [Path(part) for part in shlex.split(typed)]
-            return workflow.start(complaint, recipient, paths)
-        except (ValueError, OSError) as error:
-            print(f'{error}\nTry again, or press Enter to skip.')
+    return workflow.start(complaint, options.to or '', options.receipt)
 
 
 async def main() -> None:

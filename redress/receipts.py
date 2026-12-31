@@ -10,6 +10,12 @@ from redress import constants
 SUFFIXES = ('.pdf', '.png', '.jpg', '.jpeg', '.txt')
 
 
+def read_receipts(paths: list[Path]) -> list[dict[str, str]]:
+    if len(paths) > constants.MAX_RECEIPTS:
+        raise ValueError(f'Attach at most {constants.MAX_RECEIPTS} receipts.')
+    return [read_receipt(path) for path in paths]
+
+
 def read_receipt(path: Path) -> dict[str, str]:
     path = path.expanduser()
     if path.suffix.casefold() not in SUFFIXES:

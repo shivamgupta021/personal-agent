@@ -16,7 +16,7 @@ from redress.gmail_draft import GmailDrafts
 from redress.orchestrator import Orchestrator
 from redress.plan import Plan, PlanWriter
 from redress.research import ResearchPlanner, Researcher, research_all
-from redress.receipts import read_receipt
+from redress.receipts import read_receipts
 from redress.runs import Run, RunStore
 from redress.tracing import tracing
 from redress.web import Web
@@ -30,6 +30,7 @@ class Customer(Protocol):
     """Everything the workflow needs from the person, whether on a terminal or Telegram."""
 
     def ask(self, questions: list[str]) -> str: ...
+    def ask_receipts(self) -> list[Path]: ...
     def say(self, message: str) -> None: ...
     def review_plan(self, plan: str, can_change: bool) -> str:
         """Return "y" to approve, "" to stop, or the changes wanted."""
@@ -54,9 +55,7 @@ class ComplaintWorkflow:
             raise ValueError(f'Describe the complaint in 1 to {constants.MAX_COMPLAINT_CHARS} characters.')
         if recipient and not re.fullmatch(constants.EMAIL_PATTERN, recipient):
             raise ValueError('Give one email address, or leave it blank.')
-        if len(receipts) > constants.MAX_RECEIPTS:
-            raise ValueError(f'Attach at most {constants.MAX_RECEIPTS} receipts.')
-        read = [read_receipt(path) for path in receipts]
+        read = read_receipts(receipts)
         run = self.store.create()
         run.write(COMPLAINT, {'complaint': complaint, 'recipient': recipient, 'receipts': read})
         return run
@@ -92,7 +91,7 @@ class ComplaintWorkflow:
         """Questions, research and the approved plan: everything the email is written from."""
         case = {'complaint': request['complaint'], 'receipts': request.get('receipts', [])}
         with tracing.span('stage.questions', kind='chain', inputs=case) as span:
-            case['follow_up'] = await self.gather_details(run, case)
+            case['follow_up'] = await self.gather_details(run, request, case)
             tracing.output(span, case['follow_up'])
         with tracing.span('stage.research', kind='chain', inputs=case) as span:
             findings = await self.research(run, case)
@@ -110,7 +109,7 @@ class ComplaintWorkflow:
                               'plan': plan.model_dump(include={'situation', 'ask_for', 'grounds'}),
                               'sources': [f for f in findings if f['id'] in used]},
                  'plan_changes': (run.read(PLAN) or {}).get('changes', []),
-                 'recipient': request['recipient'] or plan.send_to,
+                 'recipient': (run.read(PLAN) or {}).get('recipient') or request['recipient'] or plan.send_to,
                  'rounds': [{'feedback': '', 'attempts': []}], 'spend': []}
         run.write(EMAILS, state)
         return state
@@ -206,11 +205,14 @@ class ComplaintWorkflow:
             if state['approved']:
                 return plan
             can_change = len(changes) < constants.MAX_PLAN_CHANGES
-            reply = self.customer.review_plan(plan.render(findings, recipient), can_change).strip()
+            shown = plan.render(findings, state.get('recipient') or recipient)
+            reply = self.customer.review_plan(shown, can_change).strip()
             if not reply:
                 return None
             if reply.casefold() == 'y':
                 state['approved'] = True
+            elif re.fullmatch(constants.EMAIL_PATTERN, reply):  # Where to send it; the plan stands.
+                state['recipient'] = reply
             elif can_change:
                 if len(reply) > constants.MAX_COMPLAINT_CHARS:
                     raise ValueError('That is too long. Resume the run and shorten it.')
@@ -219,9 +221,11 @@ class ComplaintWorkflow:
                 return None
             run.write(PLAN, state)
 
-    async def gather_details(self, run: Run, case: dict[str, Any]) -> list[dict[str, object]]:
+    async def gather_details(self, run: Run, request: dict[str, Any],
+                             case: dict[str, Any]) -> list[dict[str, object]]:
         """Ask until the orchestrator has enough or the round limit is reached."""
-        state = run.read(QUESTIONS) or {'rounds': [], 'ready': False, 'missing': [], 'spend': []}
+        state = run.read(QUESTIONS) or {'rounds': [], 'ready': False, 'missing': [], 'spend': [],
+                                        'receipt_asked': bool(case['receipts'])}
         rounds = state['rounds']
         while not state['ready']:
             if not rounds or rounds[-1]['answer'] is not None:
@@ -231,6 +235,14 @@ class ComplaintWorkflow:
                     decision, spend = await Orchestrator(model).run({**case, 'follow_up': rounds, 'can_ask': can_ask})
                 state['spend'].append(asdict(spend))
                 state['missing'] = decision.missing
+                if decision.receipt_helps and not state.get('receipt_asked'):
+                    receipts = self.ask_for_receipts()
+                    state['receipt_asked'] = True
+                    if receipts:  # Decide again, so nothing the receipt shows is asked.
+                        case['receipts'] = request['receipts'] = receipts
+                        run.write(COMPLAINT, request)
+                        run.write(QUESTIONS, state)
+                        continue
                 if can_ask and decision.questions:
                     rounds.append({'questions': decision.questions, 'answer': None})
                 else:
@@ -244,6 +256,16 @@ class ComplaintWorkflow:
                 run.write(QUESTIONS, state)
         self.customer.say('\nOkay, preparing your plan.')
         return list(rounds)
+
+    def ask_for_receipts(self) -> list[dict[str, str]]:
+        while True:
+            try:
+                receipts = read_receipts(self.customer.ask_receipts())
+                if receipts:
+                    self.customer.say('Read ' + ', '.join(r['name'] for r in receipts) + '.')
+                return receipts
+            except (ValueError, OSError) as error:
+                self.customer.say(f'{error}\nTry again, or press Enter to skip.')
 
     def save_draft(self, run: Run, approved: dict[str, str]) -> str:
         if not run.claim(DRAFT, {'status': 'attempting'}):
