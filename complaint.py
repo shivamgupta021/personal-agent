@@ -37,7 +37,7 @@ async def web() -> AsyncIterator[Web]:
     async with httpx2.AsyncClient(base_url=os.getenv('FIRECRAWL_BASE_URL', 'http://127.0.0.1:3002'),
                                   headers={'Authorization': f'Bearer {key}'} if key else {},
                                   follow_redirects=False) as client:
-        yield Web(client)
+        yield Web(client, os.getenv('TAVILY_API_KEY', ''))
 
 
 def print_spend(run: Run) -> None:

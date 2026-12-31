@@ -70,6 +70,12 @@ uv run python complaint.py --receipt invoice.pdf --to support@company.example
 uv run python complaint.py --resume RUN_ID
 ```
 
+## Backup page reader
+
+With `TAVILY_API_KEY` in `.env`, a page Firecrawl cannot read is tried once with
+[Tavily](https://tavily.com). Only that page address is sent. Searches stay local:
+Firecrawl sends them to SearXNG.
+
 ## Traces
 
 With Langfuse keys in `.env`, each run is one trace. Prompts, replies, receipts
