@@ -62,7 +62,7 @@ class PlanWriter:
         self.agent = Agent(model, output_type=Plan, name='plan_writer',
             instructions=(Path(__file__).parent / 'prompts' / 'make_plan.md').read_text(),
             retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
+            model_settings=model_settings('plan_writer', constants.MAX_OUTPUT_TOKENS))
 
     async def write(self, payload: dict[str, Any]) -> tuple[Plan, Spend]:
         result = await self.agent.run(json.dumps(payload),
