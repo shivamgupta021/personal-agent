@@ -16,8 +16,11 @@ Rules:
 - Use only facts from the customer, their receipts and the sources. Never invent
   names, dates, amounts, order numbers, policies, laws or earlier contact.
 - Mention a policy or rule only if a source quote states it.
-- Copy amounts, dates and reference numbers exactly as written, in digits where
-  the original uses digits.
+- Keep amounts, dates and reference numbers exactly as given. Write amounts in
+  full ("Rs 10,000", not "10K"), and say "about" if the customer was unsure.
+- Include what identifies the purchase when known: product and model, store or
+  website, date, amount and order number.
+- Never cite a source whose claim starts "Search summary only".
 - If a useful detail is missing, leave it out. Do not add placeholders such as
   "[order number]".
 - Write in the first person, as the customer. Be firm, polite and specific.

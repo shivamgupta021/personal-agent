@@ -7,8 +7,14 @@ MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'augus
 _MONTH = r'(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)(?:uary|ruary|ch|il|ust|ember|ober)?'
 
 
+_SCALES = {'k': 1_000, 'thousand': 1_000, 'lakh': 100_000, 'lakhs': 100_000}
+
+
 def _tidy(text: str) -> str:
     text = re.sub(r'(?<=\d),(?=\d)', '', text)  # 1,20,000 -> 120000
+    # 10K and 10,000 are the same figure.
+    text = re.sub(r'\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?)\b',
+                  lambda m: str(round(float(m[1]) * _SCALES[m[2].casefold()])), text, flags=re.IGNORECASE)
     return re.sub(r'(?<=\d)(st|nd|rd|th)\b', '', text, flags=re.IGNORECASE)
 
 

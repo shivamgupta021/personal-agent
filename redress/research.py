@@ -6,6 +6,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -29,7 +30,7 @@ class ResearchQuestions(BaseModel):
 
 
 class Finding(BaseModel):
-    claim: str = Field(min_length=1, max_length=500)
+    claim: str = Field(min_length=1, max_length=constants.MAX_CLAIM_CHARS)
     url: str = Field(max_length=2000)
     quote: str = Field(min_length=constants.MIN_QUOTE_CHARS, max_length=800)
 
@@ -74,6 +75,8 @@ class Browsing:
     web: Web
     calls: int = 0
     pages: dict[str, str] = field(default_factory=dict)
+    summaries: dict[str, str] = field(default_factory=dict)
+    blocked: set[str] = field(default_factory=set)
 
     def spend_call(self) -> bool:
         self.calls += 1
@@ -88,16 +91,26 @@ async def web_search(ctx: RunContext[Browsing], query: str) -> Any:
     if not ctx.deps.spend_call():
         return OUT_OF_CALLS
     results = await ctx.deps.web.search(query)
-    return 'Search failed.' if results is None else results
+    if results is None:
+        return 'Search failed.'
+    ctx.deps.summaries.update({item['url']: item['description'] for item in results})
+    return results
+
+
+BLOCKED = 'This site blocks automated reading. Try another site; a search description may still be quoted.'
 
 
 async def read_page(ctx: RunContext[Browsing], url: str) -> str:
     """Read one public web page as text."""
+    host = urlsplit(url).netloc.casefold()
+    if host in ctx.deps.blocked:
+        return BLOCKED  # Costs no tool call.
     if not ctx.deps.spend_call():
         return OUT_OF_CALLS
     text = await ctx.deps.web.read(url)
     if text is None:
-        return 'That page could not be read.'
+        ctx.deps.blocked.add(host)
+        return BLOCKED
     ctx.deps.pages[url] = text
     return text
 
@@ -124,8 +137,14 @@ class Researcher:
             usage_limits=UsageLimits(request_limit=constants.RESEARCH_REQUEST_LIMIT),
             timeout=constants.RESEARCH_TIMEOUT_SECONDS)
         # Code, not the model, decides what counts: the quote must be on a page it read.
-        checked = [f for f in result.output.findings
-                   if f.url in browsing.pages and plain(f.quote) in plain(browsing.pages[f.url])]
+        checked = []
+        for finding in result.output.findings:
+            quote = plain(finding.quote)
+            if quote in plain(browsing.pages.get(finding.url, '')):
+                checked.append(finding)
+            elif quote in plain(browsing.summaries.get(finding.url, '')):
+                claim = constants.SUMMARY_CLAIM + finding.claim
+                checked.append(finding.model_copy(update={'claim': claim[:constants.MAX_CLAIM_CHARS]}))
         answer = result.output.model_copy(update={'findings': checked})
         return answer, Spend.of(self.model_name, result.usage)
 
