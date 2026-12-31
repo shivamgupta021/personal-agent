@@ -5,22 +5,19 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
-from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
 from redress import constants
-from redress.settings import model_settings
-from redress.spend import Spend
+from redress.step import Spend, Step
 from redress.tracing import tracing
 from redress.web import Web
 
-PROMPTS = Path(__file__).parent / 'prompts'
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=250)]
 
 
@@ -54,19 +51,10 @@ def keep_private(ctx: RunContext[str], output: ResearchQuestions) -> ResearchQue
     return output
 
 
-class ResearchPlanner:
+class ResearchPlanner(Step[ResearchQuestions]):
     def __init__(self, model: Model) -> None:
-        self.model_name = model.model_name
-        self.agent: Agent[str, ResearchQuestions] = Agent(model, deps_type=str, output_type=ResearchQuestions,
-            name='research_planner', instructions=(PROMPTS / 'plan_research.md').read_text(),
-            retries=constants.VALIDATION_RETRIES, model_settings=model_settings('research_planner', constants.MAX_OUTPUT_TOKENS))
+        super().__init__(model, 'research_planner', 'plan_research', ResearchQuestions, deps_type=str)
         self.agent.output_validator(keep_private)
-
-    async def plan(self, case: dict[str, Any], customer_text: str) -> tuple[list[str], Spend]:
-        result = await self.agent.run(json.dumps(case), deps=customer_text,
-            usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
-            timeout=constants.MODEL_TIMEOUT_SECONDS)
-        return result.output.research_questions, Spend.of(self.model_name, result.usage)
 
 
 @dataclass
@@ -121,15 +109,12 @@ def plain(text: str) -> str:
     return ' '.join(re.sub(r'[*_#`>|]', ' ', text).split()).casefold()
 
 
-class Researcher:
+class Researcher(Step[Answer]):
     """The one place the model chooses its next step: what to search and read."""
 
     def __init__(self, model: Model) -> None:
-        self.model_name = model.model_name
-        self.agent: Agent[Browsing, Answer] = Agent(model, deps_type=Browsing, output_type=Answer,
-            name='researcher', instructions=(PROMPTS / 'research.md').read_text(),
-            tools=[web_search, read_page], retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings('researcher', constants.RESEARCH_OUTPUT_TOKENS))
+        super().__init__(model, 'researcher', 'research', Answer, max_tokens=constants.RESEARCH_OUTPUT_TOKENS,
+                         deps_type=Browsing, tools=(web_search, read_page))
 
     async def research(self, question: str, web: Web) -> tuple[Answer, Spend]:
         browsing = Browsing(web)

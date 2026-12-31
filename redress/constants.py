@@ -26,10 +26,9 @@ MAX_CLAIM_CHARS = 500
 SUMMARY_CLAIM = 'Search summary only, page not opened: '
 SEARCH_RESULTS = 5
 PAGE_CHARS = 20_000
-TAVILY_EXTRACT_URL = 'https://api.tavily.com/extract'
-MIN_BACKUP_PAGE_CHARS = 1_000  # Shorter is usually only a menu.
+TAVILY_URL = 'https://api.tavily.com'
+MIN_PAGE_CHARS = 1_000  # Shorter is usually an error line or only a menu.
 WEB_TIMEOUT_SECONDS = 45.0
-WEB_RESPONSE_MAX_BYTES = 2_000_000
 
 MAX_PLAN_CHANGES = 3
 

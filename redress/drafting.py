@@ -2,19 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import asdict
-import json
-from pathlib import Path
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
-from pydantic_ai import Agent
 from pydantic_ai.models import Model
-from pydantic_ai.usage import UsageLimits
 
 from redress import constants
 from redress.facts import unsupported
-from redress.settings import model_settings
-from redress.spend import Spend
+from redress.step import Step
 from redress.tracing import tracing
 from redress.writer import EmailWriter
 
@@ -26,18 +21,9 @@ class Review(BaseModel):
     problems: list[Problem] = Field(default_factory=list, max_length=5)
 
 
-class Evaluator:
+class Evaluator(Step[Review]):
     def __init__(self, model: Model) -> None:
-        self.model_name = model.model_name
-        self.agent = Agent(model, output_type=Review, name='evaluator',
-            instructions=(Path(__file__).parent / 'prompts' / 'evaluate_email.md').read_text(),
-            retries=constants.VALIDATION_RETRIES, model_settings=model_settings('evaluator', constants.MAX_OUTPUT_TOKENS))
-
-    async def review(self, payload: dict[str, Any]) -> tuple[Review, Spend]:
-        result = await self.agent.run(json.dumps(payload),
-            usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
-            timeout=constants.MODEL_TIMEOUT_SECONDS)
-        return result.output, Spend.of(self.model_name, result.usage)
+        super().__init__(model, 'evaluator', 'evaluate_email', Review)
 
 
 def passed(attempt: dict[str, Any]) -> bool:
@@ -64,7 +50,7 @@ async def improve(model: Model, material: dict[str, Any], evidence: str, feedbac
     while not finished(attempts):
         if not attempts or attempts[-1]['review']:
             last = attempts[-1] if attempts else None
-            email, spend = await writer.write({**material, 'feedback': feedback,
+            email, spend = await writer.run({**material, 'feedback': feedback,
                 'previous_email': last['email'] if last else previous,
                 'problems_to_fix': last['fact_problems'] + last['review']['problems'] if last else []})
             attempts.append({'email': email.model_dump(), 'fact_problems': [], 'review': None})
@@ -76,7 +62,7 @@ async def improve(model: Model, material: dict[str, Any], evidence: str, feedbac
                 attempt['email']['subject'] + '\n' + attempt['email']['body'], evidence)
             span.set_attribute('checks.fact_problems', len(attempt['fact_problems']))
             tracing.output(span, attempt['fact_problems'])
-        review, spend = await evaluator.review({**material, 'feedback': feedback, 'email': attempt['email']})
+        review, spend = await evaluator.run({**material, 'feedback': feedback, 'email': attempt['email']})
         attempt['review'] = review.model_dump()
         spends.append(asdict(spend))
         save()

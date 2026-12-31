@@ -159,7 +159,8 @@ class ComplaintWorkflow:
             async with self.model() as model:
                 private = '\n'.join([case['complaint'], *(r['text'] for r in case['receipts']),
                                      *(item['answer'] for item in case['follow_up'])])
-                questions, spend = await ResearchPlanner(model).plan(case, private)
+                planned, spend = await ResearchPlanner(model).run(case, deps=private)
+            questions = planned.research_questions
             state = {'questions': questions, 'answers': {}, 'spend': [asdict(spend)], 'complete': False}
             run.write(RESEARCH, state)
         if not state['complete']:
@@ -178,7 +179,7 @@ class ComplaintWorkflow:
                     for question in waiting:
                         state['answers'].pop(question, None)
                     run.write(RESEARCH, state)
-                    raise RuntimeError('Research could not reach the web. Check that Firecrawl is running, then resume.')
+                    raise RuntimeError('Research could not reach the web. Check your connection and TAVILY_API_KEY, then resume.')
             state['complete'] = True
             run.write(RESEARCH, state)
             if failed:
@@ -194,7 +195,7 @@ class ComplaintWorkflow:
             versions, changes = state['versions'], state['changes']
             if len(versions) == len(changes):  # A first plan, or a change not yet applied.
                 async with self.model() as model:
-                    plan, spend = await PlanWriter(model).write({
+                    plan, spend = await PlanWriter(model).run({
                         **case, 'findings': findings,
                         'previous_plan': versions[-1] if versions else None, 'changes': changes})
                 versions.append(plan.model_dump())
@@ -226,7 +227,7 @@ class ComplaintWorkflow:
                 can_ask = len(rounds) < constants.MAX_QUESTION_ROUNDS
                 # The session closes before waiting on you, so nothing is held open.
                 async with self.model() as model:
-                    decision, spend = await Orchestrator(model).decide({**case, 'follow_up': rounds}, can_ask=can_ask)
+                    decision, spend = await Orchestrator(model).run({**case, 'follow_up': rounds, 'can_ask': can_ask})
                 state['spend'].append(asdict(spend))
                 state['missing'] = decision.missing
                 if can_ask and decision.questions:

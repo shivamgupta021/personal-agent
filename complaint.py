@@ -5,6 +5,7 @@ import asyncio
 import os
 import readline  # noqa: F401  # Arrow keys, and lines longer than the terminal limit.
 import shlex
+import shutil
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -20,9 +21,8 @@ from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
 from redress.terminal import SKIP, Terminal, ask_complaint, ask_recipient, read_answer
 from redress.tracing import tracing
-from redress.web import Web
+from redress.web import Browser, Tavily, Web
 from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
-
 
 
 @contextmanager
@@ -33,11 +33,15 @@ def gmail_drafts() -> Iterator[GmailDrafts]:
 
 @asynccontextmanager
 async def web() -> AsyncIterator[Web]:
-    key = os.getenv('FIRECRAWL_API_KEY', '')
-    async with httpx2.AsyncClient(base_url=os.getenv('FIRECRAWL_BASE_URL', 'http://127.0.0.1:3002'),
-                                  headers={'Authorization': f'Bearer {key}'} if key else {},
-                                  follow_redirects=False) as client:
-        yield Web(client, os.getenv('TAVILY_API_KEY', ''))
+    key = os.getenv('TAVILY_API_KEY', '')
+    if not key or not shutil.which('agent-browser'):
+        raise RuntimeError('Research needs TAVILY_API_KEY in .env and agent-browser: npm install -g agent-browser')
+    browser = Browser()
+    try:
+        async with httpx2.AsyncClient() as client:
+            yield Web(browser, Tavily(client, key))
+    finally:
+        await browser.close()
 
 
 def print_spend(run: Run) -> None:
