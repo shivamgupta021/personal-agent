@@ -39,7 +39,7 @@ python_version = "3.12"
 explicit_package_bases = true
 strict = true
 untyped_calls_exclude = ["google", "google_auth_oauthlib", "keyring.backends.macOS"]
-files = ["attachments", "gmail", "grievances", "preferences", "conversations", "config", "core", "research", "subscriptions", "telegram_bot", "redress", "tests", "manage.py", "complaint.py"]
+files = ["attachments", "gmail", "grievances", "preferences", "conversations", "config", "core", "research", "subscriptions", "telegram_bot", "redress", "tests", "manage.py", "complaint.py", "account.py"]
 
 [[tool.mypy.overrides]]
 module = ["google.*", "google_auth_oauthlib.*"]

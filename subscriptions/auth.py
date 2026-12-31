@@ -39,7 +39,7 @@ class CredentialStore:
 
     async def load(self) -> OpenAIChatGPTCredentials:
         if not self.path.exists():
-            raise RuntimeError("Run the login command first.")
+            raise RuntimeError("Sign in first: uv run python account.py chatgpt-login")
         return OpenAIChatGPTCredentials(**json.loads(self.path.read_text()))
 
     async def save(self, credentials: OpenAIChatGPTCredentials) -> None:

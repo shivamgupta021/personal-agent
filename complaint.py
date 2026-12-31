@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import hashlib
 import os
 import readline  # noqa: F401  # Arrow keys, and lines longer than the terminal limit.
 import shlex
@@ -14,33 +13,22 @@ from pathlib import Path
 import httpx2
 from dotenv import load_dotenv
 
-from gmail.client import GoogleClient
 from gmail.constants import HTTP_TIMEOUT_SECONDS
-from gmail.credentials import KeychainStore
 from gmail.errors import GmailError
-from gmail.service import GmailService
+from redress.accounts import ROOT, gmail_connection, subscription
 from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
 from redress.terminal import SKIP, Terminal, ask_complaint, ask_recipient, read_answer
 from redress.tracing import tracing
 from redress.web import Web
 from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
-from subscriptions.service import SubscriptionService
 
-ROOT = Path(__file__).resolve().parent
 
 
 @contextmanager
 def gmail_drafts() -> Iterator[GmailDrafts]:
-    owner = os.getenv('TELEGRAM_OWNER_ID', '')
-    if not owner.isdigit():
-        raise GmailError('Set TELEGRAM_OWNER_ID in .env; the saved Gmail connection is filed under it.')
-    # Same location as the old application, so an existing connection keeps working.
-    directory = ROOT / '.local' / 'gmail' / owner
-    account = hashlib.sha256(str(ROOT).encode()).hexdigest()[:16] + ':' + owner
-    service = GmailService(KeychainStore(directory, account), GoogleClient(), directory)
     with httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS) as http:
-        yield GmailDrafts(service, http)
+        yield GmailDrafts(gmail_connection(), http)
 
 
 @asynccontextmanager
@@ -92,9 +80,8 @@ async def main() -> None:
     elif not tracing.capture:
         print('Tracing is on without content. To record prompts and emails in your local Langfuse, set '
               'LANGFUSE_CAPTURE_CONTENT=true and LANGFUSE_CAPTURE_PRIVATE_CONTENT=true.')
-    subscription = SubscriptionService(ROOT / '.local' / 'chatgpt')
     store = RunStore(ROOT / '.local' / 'runs')
-    workflow = ComplaintWorkflow(store, subscription.model, web, gmail_drafts, Terminal())
+    workflow = ComplaintWorkflow(store, subscription().model, web, gmail_drafts, Terminal())
     run = store.open(options.resume) if options.resume else new_run(workflow, options)
     print(f'Run {run.id}. To continue later: uv run python complaint.py --resume {run.id}')
     try:

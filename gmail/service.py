@@ -57,7 +57,7 @@ class GmailService:
             try:
                 previous = self.store.load()
             except Exception:
-                raise GmailError('Existing Gmail credentials could not be read. Unlock Keychain and retry, or run gmail_disconnect before reconnecting.') from None
+                raise GmailError('Existing Gmail credentials could not be read. Unlock Keychain and retry, or run account.py gmail-disconnect before reconnecting.') from None
             expected_email = expected_email or (previous.email if previous else '')
             if previous and previous.email.casefold() != expected_email.casefold() and not replace_account:
                 raise GmailError('A different mailbox is connected. Use --replace-account to change it explicitly.')
