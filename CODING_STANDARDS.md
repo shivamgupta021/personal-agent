@@ -38,6 +38,8 @@ The user prefers class-based, object-oriented Python. Apply this to the applicat
 
 ## Project layout
 
+- The rebuild lives in `redress/` and `complaint.py`: plain Python, no Django, one JSON file per stage under `.local/runs/`. The Django rules below apply only to the old code, until it is deleted.
+
 - Keep `manage.py`, `config/`, and Django application packages at the repository root. Do not add a `src/` wrapper or a package `__main__.py`.
 - Use `service.py` for an app's service module. Agent invocation stays behind the application service.
 - Use framework-default tool scheduling unless a concrete requirement calls for an override.

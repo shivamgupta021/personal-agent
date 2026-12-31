@@ -9,6 +9,7 @@ dependencies = [
     "httpx2==2.16.2",
     "keyring>=25.7.0",
     "langfuse==5.2.0",
+    "genai-prices==0.2.3",
     "openai==3.52.0",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "opentelemetry-sdk==1.45.2",
@@ -38,7 +39,7 @@ python_version = "3.12"
 explicit_package_bases = true
 strict = true
 untyped_calls_exclude = ["google", "google_auth_oauthlib", "keyring.backends.macOS"]
-files = ["attachments", "gmail", "grievances", "preferences", "conversations", "config", "core", "research", "subscriptions", "telegram_bot", "tests", "manage.py"]
+files = ["attachments", "gmail", "grievances", "preferences", "conversations", "config", "core", "research", "subscriptions", "telegram_bot", "redress", "tests", "manage.py", "complaint.py"]
 
 [[tool.mypy.overrides]]
 module = ["google.*", "google_auth_oauthlib.*"]
