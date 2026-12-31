@@ -1,18 +1,20 @@
 """Code owns the order: questions, research, your plan approval, email, your approval, Gmail draft."""
 
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict
 from pathlib import Path
 import re
 from typing import Any, Protocol
 
+import httpx2
 from pydantic_ai.models import Model
 
+from gmail.constants import HTTP_TIMEOUT_SECONDS
 from gmail.errors import DraftOutcomeUnknown, GmailError
+from gmail.service import GmailAccount
 from redress import constants
 from redress.drafting import best, finished, improve
-from redress.gmail_draft import GmailDrafts
 from redress.orchestrator import Orchestrator
 from redress.plan import Plan, PlanWriter
 from redress.research import ResearchPlanner, Researcher, research_all
@@ -41,11 +43,11 @@ class Customer(Protocol):
 class ComplaintWorkflow:
     def __init__(self, store: RunStore, model: Callable[[], AbstractAsyncContextManager[Model]],
                  web: Callable[[], AbstractAsyncContextManager[Web]],
-                 drafts: Callable[[], AbstractContextManager[GmailDrafts]], customer: Customer) -> None:
+                 gmail: GmailAccount, customer: Customer) -> None:
         self.store = store
         self.model = model
         self.web = web
-        self.drafts = drafts
+        self.gmail = gmail
         self.customer = customer
         self.trace_id = ''
 
@@ -275,8 +277,10 @@ class ComplaintWorkflow:
             return ('An earlier attempt was not confirmed. Check Gmail Drafts. If it is not there, '
                     f'delete {run.directory / (DRAFT + ".json")} and resume.')
         try:
-            with tracing.span('gmail.create_draft', kind='tool', inputs=approved), self.drafts() as drafts:
-                identifier = drafts.create(approved['recipient'], approved['subject'], approved['body'])
+            with tracing.span('gmail.create_draft', kind='tool', inputs=approved), \
+                    httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS) as http:
+                identifier = self.gmail.create_draft(
+                    http, approved['recipient'], approved['subject'], approved['body'])
         except DraftOutcomeUnknown:
             run.write(DRAFT, {'status': 'unknown'})
             raise
