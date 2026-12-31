@@ -6,7 +6,6 @@ import logging
 import os
 from pathlib import Path
 import sys
-from typing import Protocol
 from uuid import uuid4
 
 from google.oauth2.credentials import Credentials
@@ -22,13 +21,6 @@ logger = logging.getLogger(__name__)
 class Connection:
     email: str
     credentials: Credentials = field(repr=False)
-
-
-class CredentialStore(Protocol):
-    def load(self) -> Connection | None: ...
-    def save(self, connection: Connection) -> None: ...
-    def disable(self) -> None: ...
-    def clear(self) -> None: ...
 
 
 class KeychainStore:

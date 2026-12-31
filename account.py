@@ -27,7 +27,7 @@ def run(options: argparse.Namespace) -> str:
     if not client_file:
         raise GmailError('Set GMAIL_CLIENT_FILE in .env to your Google Desktop OAuth JSON file.')
     return service.connect(ROOT / Path(client_file).expanduser(), options.email,
-                           replace_account=options.replace_account, compose=True)
+                           replace_account=options.replace_account)
 
 
 def main() -> None:

@@ -19,7 +19,6 @@ class GmailDrafts:
     def create(self, recipient: str, subject: str, body: str) -> str:
         """Return the draft ID. DraftOutcomeUnknown means Google may already have it."""
         with self.connection.connected() as connection:
-            self.connection.validate(connection.credentials, require_compose=True)
             message = EmailMessage(policy=SMTP)
             message['From'], message['Subject'] = connection.email, subject
             if recipient:

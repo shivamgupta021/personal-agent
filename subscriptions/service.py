@@ -31,26 +31,13 @@ class SubscriptionService:
 
     @asynccontextmanager
     async def model(self, name: str = constants.DEFAULT_MODEL) -> AsyncIterator[OpenAIResponsesModel]:
-        async with self.models({'main': name}) as models:
-            yield models['main']
-
-    @asynccontextmanager
-    async def models(self, names: dict[str, str]) -> AsyncIterator[dict[str, OpenAIResponsesModel]]:
-        """Share one authenticated client and session lock across the agent tree."""
         async with self._client() as client:
-            provider = OpenAIChatGPTProvider(openai_client=client)
-            yield {
-                role: OpenAIResponsesModel(
-                    name, provider=provider,
-                    settings=OpenAIResponsesModelSettings(
-                        openai_store=False, timeout=constants.MODEL_TIMEOUT_SECONDS,
-                    ),
-                ) for role, name in names.items()
-            }
+            yield OpenAIResponsesModel(name, provider=OpenAIChatGPTProvider(openai_client=client),
+                settings=OpenAIResponsesModelSettings(openai_store=False, timeout=constants.MODEL_TIMEOUT_SECONDS))
 
     @asynccontextmanager
     async def _client(self) -> AsyncIterator[AsyncOpenAI]:
-        # Chat and monitoring share this service; external processes still fail fast.
+        # One session at a time here; another process fails fast instead of waiting.
         async with self._model_access:
             with self.session.locked():
                 await self.session.credentials.load()
