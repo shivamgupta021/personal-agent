@@ -5,8 +5,8 @@ import asyncio
 import hashlib
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import httpx2
@@ -19,7 +19,8 @@ from gmail.errors import GmailError
 from gmail.service import GmailService
 from redress.gmail_draft import GmailDrafts
 from redress.runs import Run, RunStore
-from redress.workflow import EMAIL, QUESTIONS, ComplaintWorkflow
+from redress.web import Web
+from redress.workflow import EMAIL, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
 from redress.writer import Email
 from subscriptions.service import SubscriptionService
 
@@ -39,57 +40,74 @@ def gmail_drafts() -> Iterator[GmailDrafts]:
         yield GmailDrafts(service, http)
 
 
-def approve(recipient: str, email: Email) -> bool:
-    print(f'\nTo: {recipient or "(add it in Gmail)"}\nSubject: {email.subject}\n\n{email.body}\n')
-    return input('Save this as a Gmail draft? [y/N] ').strip().lower() == 'y'
+@asynccontextmanager
+async def web() -> AsyncIterator[Web]:
+    key = os.getenv('FIRECRAWL_API_KEY', '')
+    async with httpx2.AsyncClient(base_url=os.getenv('FIRECRAWL_BASE_URL', 'http://127.0.0.1:3002'),
+                                  headers={'Authorization': f'Bearer {key}'} if key else {},
+                                  follow_redirects=False) as client:
+        yield Web(client)
+
+
+def read_lines() -> str:
+    return '\n'.join(iter(input, '.')).strip()
+
+
+class Terminal:
+    def ask(self, questions: list[str]) -> str:
+        print('\nI need a few more details:')
+        for number, question in enumerate(questions, 1):
+            print(f'  {number}. {question}')
+        print('Answer what you can. Finish with a line containing only a full stop.')
+        return read_lines()
+
+    def say(self, message: str) -> None:
+        print(message)
+
+    def review_plan(self, plan: str, can_change: bool) -> str:
+        print(f'\n{plan}\n')
+        changes = ', or describe what to change' if can_change else ' (no more changes left)'
+        return input(f'Type y to approve{changes}. Enter to stop: ')
+
+    def approve(self, recipient: str, email: Email) -> bool:
+        print(f'\nTo: {recipient or "(add it in Gmail)"}\nSubject: {email.subject}\n\n{email.body}\n')
+        return input('Save this as a Gmail draft? [y/N] ').strip().lower() == 'y'
 
 
 def read_complaint() -> str:
     print('Describe the complaint. Finish with a line containing only a full stop.')
-    return '\n'.join(iter(input, '.'))
-
-
-def ask(questions: list[str]) -> str:
-    print('\nI need a few more details:')
-    for number, question in enumerate(questions, 1):
-        print(f'  {number}. {question}')
-    print('Answer what you can. Finish with a line containing only a full stop.')
-    return '\n'.join(iter(input, '.'))
-
-
-def proceed(missing: list[str]) -> None:
-    print('\nOkay, preparing your complaint.')
-    if missing:
-        print('Still unknown: ' + '; '.join(missing))
+    return read_lines()
 
 
 def print_spend(run: Run) -> None:
-    questions, email = run.read(QUESTIONS), run.read(EMAIL)
-    spends = (questions['spend'] if questions else []) + ([email['spend']] if email else [])
+    spends = [spend for stage in (QUESTIONS, RESEARCH, PLAN) for spend in (run.read(stage) or {}).get('spend', [])]
+    email = run.read(EMAIL)
+    if email:
+        spends.append(email['spend'])
     if not spends:
         return
     costs = [spend['cost_usd'] for spend in spends]
     cost = 'unknown' if None in costs else f'${sum(costs):.4f}'
-    print(f'Model calls: {len(spends)}. Tokens: {sum(s["input_tokens"] for s in spends)} in, '
+    print(f'Model requests: {sum(s["requests"] for s in spends)}. Tokens: {sum(s["input_tokens"] for s in spends)} in, '
           f'{sum(s["output_tokens"] for s in spends)} out. Estimated cost: {cost}.')
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--file', type=Path, help='read the complaint from a text file')
-    parser.add_argument('--to', help="the company's email address")
+    parser.add_argument('--to', help="the company's email address; otherwise research looks for one")
     parser.add_argument('--resume', metavar='RUN_ID', help='continue an earlier run')
     options = parser.parse_args()
     load_dotenv(ROOT / '.env', override=False)
     os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
     subscription = SubscriptionService(ROOT / '.local' / 'chatgpt')
     store = RunStore(ROOT / '.local' / 'runs')
-    workflow = ComplaintWorkflow(store, subscription.model, gmail_drafts, approve, ask, proceed)
+    workflow = ComplaintWorkflow(store, subscription.model, web, gmail_drafts, Terminal())
     if options.resume:
         run = store.open(options.resume)
     else:
         complaint = options.file.read_text() if options.file else read_complaint()
-        recipient = options.to if options.to is not None else input("Company's email (Enter to skip): ")
+        recipient = options.to if options.to is not None else input("Company's email (Enter to let research look): ")
         run = workflow.start(complaint, recipient)
     print(f'Run {run.id}. To continue later: uv run python complaint.py --resume {run.id}')
     try:
