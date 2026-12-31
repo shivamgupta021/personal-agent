@@ -1,19 +1,10 @@
 """Write the complaint email: one typed model call with no tools."""
 
-import json
-from pathlib import Path
-from typing import Any
-
 from pydantic import BaseModel, Field, field_validator
-from pydantic_ai import Agent
 from pydantic_ai.models import Model
-from pydantic_ai.usage import UsageLimits
 
 from redress import constants
-from redress.settings import model_settings
-from redress.spend import Spend
-
-INSTRUCTIONS = Path(__file__).parent / 'prompts' / 'write_email.md'
+from redress.step import Step
 
 
 class Email(BaseModel):
@@ -26,15 +17,6 @@ class Email(BaseModel):
         return ' '.join(value.split())
 
 
-class EmailWriter:
+class EmailWriter(Step[Email]):
     def __init__(self, model: Model) -> None:
-        self.model_name = model.model_name
-        self.agent = Agent(model, output_type=Email, instructions=INSTRUCTIONS.read_text(),
-            name='email_writer', retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings('email_writer', constants.MAX_OUTPUT_TOKENS))
-
-    async def write(self, case: dict[str, Any]) -> tuple[Email, Spend]:
-        result = await self.agent.run(json.dumps(case),
-            usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
-            timeout=constants.MODEL_TIMEOUT_SECONDS)
-        return result.output, Spend.of(self.model_name, result.usage)
+        super().__init__(model, 'email_writer', 'write_email', Email)

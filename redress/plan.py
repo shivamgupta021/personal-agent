@@ -1,18 +1,13 @@
 """Turn the facts and checked findings into a plan the customer can approve."""
 
-import json
 import re
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
 from pydantic_ai.models import Model
-from pydantic_ai.usage import UsageLimits
 
 from redress import constants
-from redress.settings import model_settings
-from redress.spend import Spend
+from redress.step import Spend, Step
 
 
 class Ground(BaseModel):
@@ -36,7 +31,7 @@ class Plan(BaseModel):
         # An address counts only when it is on a page that was opened.
         shown = any(self.send_to.casefold() in f['quote'].casefold() for f in findings
                     if not f.get('claim', '').startswith(constants.SUMMARY_CLAIM))
-        valid = re.fullmatch(r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+', self.send_to)
+        valid = re.fullmatch(constants.EMAIL_PATTERN, self.send_to)
         return self.model_copy(update={'grounds': grounds, 'send_to': self.send_to if valid and shown else ''})
 
     def render(self, findings: list[dict[str, Any]], recipient: str) -> str:
@@ -56,16 +51,10 @@ class Plan(BaseModel):
         return '\n'.join(lines)
 
 
-class PlanWriter:
+class PlanWriter(Step[Plan]):
     def __init__(self, model: Model) -> None:
-        self.model_name = model.model_name
-        self.agent = Agent(model, output_type=Plan, name='plan_writer',
-            instructions=(Path(__file__).parent / 'prompts' / 'make_plan.md').read_text(),
-            retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings('plan_writer', constants.MAX_OUTPUT_TOKENS))
+        super().__init__(model, 'plan_writer', 'make_plan', Plan)
 
-    async def write(self, payload: dict[str, Any]) -> tuple[Plan, Spend]:
-        result = await self.agent.run(json.dumps(payload),
-            usage_limits=UsageLimits(request_limit=constants.REQUEST_LIMIT),
-            timeout=constants.MODEL_TIMEOUT_SECONDS)
-        return result.output.checked(payload['findings']), Spend.of(self.model_name, result.usage)
+    async def run(self, payload: dict[str, Any], deps: None = None) -> tuple[Plan, Spend]:
+        plan, spend = await super().run(payload, deps)
+        return plan.checked(payload['findings']), spend

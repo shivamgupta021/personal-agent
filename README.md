@@ -44,11 +44,12 @@ move, within a fixed number of web calls. Every stage is saved under
 ## Setup
 
 You need Python 3.12+, [uv](https://docs.astral.sh/uv/), a ChatGPT
-subscription, and a running [Firecrawl](https://github.com/firecrawl/firecrawl)
-instance with web search configured.
+subscription, Google Chrome, Node.js, and a [Tavily](https://tavily.com) API
+key (`TAVILY_API_KEY` in `.env`).
 
 ```sh
 brew install poppler tesseract   # to read receipts
+npm install -g agent-browser     # to read web pages
 uv sync
 cp .env.example .env
 uv run python account.py chatgpt-login
@@ -70,11 +71,15 @@ uv run python complaint.py --receipt invoice.pdf --to support@company.example
 uv run python complaint.py --resume RUN_ID
 ```
 
-## Backup page reader
+## Web access
 
-With `TAVILY_API_KEY` in `.env`, a page Firecrawl cannot read is tried once with
-[Tavily](https://tavily.com). Only that page address is sent. Searches stay local:
-Firecrawl sends them to SearXNG.
+| Job | Done by |
+| --- | --- |
+| Read a page | [agent-browser](https://agent-browser.dev), a hidden Chrome on your machine |
+| Search, and read a page the browser could not | Tavily |
+
+Search queries, and the addresses of pages the browser could not read, are sent
+to Tavily.
 
 ## Traces
 
