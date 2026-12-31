@@ -174,12 +174,13 @@ class ComplaintWorkflow:
             waiting = [q for q in state['questions'] if q not in state['answers']]
             async with self.model() as model, self.web() as web:
                 failed = await research_all(Researcher(model), waiting, web, done)
-                if not web.successes:
+                # Nothing to show for this attempt: no web at all, or every researcher failed.
+                if waiting and (not web.successes or len(failed) == len(waiting)):
                     # Forget these empty answers so a resume researches again.
                     for question in waiting:
                         state['answers'].pop(question, None)
                     run.write(RESEARCH, state)
-                    raise RuntimeError('Research could not reach the web. Check your connection and TAVILY_API_KEY, then resume.')
+                    raise RuntimeError('Research failed. Check your connection, TAVILY_API_KEY and model usage, then resume.')
             state['complete'] = True
             run.write(RESEARCH, state)
             if failed:

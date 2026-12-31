@@ -16,6 +16,7 @@ MAX_MISSING_ITEMS = 6
 
 MIN_RESEARCH_QUESTIONS = 2
 MAX_RESEARCH_QUESTIONS = 3
+SITE_FAILURES = 2  # After this many unreadable pages, a site is left alone.
 MAX_WEB_CALLS = 8  # Per researcher; after this its tools only say "answer now".
 RESEARCH_REQUEST_LIMIT = 12
 RESEARCH_TIMEOUT_SECONDS = 180.0
@@ -45,4 +46,7 @@ MAX_FEEDBACK_ROUNDS = 3
 # Ask for a summary of the model's reasoning, so a trace shows why it did something.
 REASONING_SUMMARY: Final = 'detailed'
 
+# A code right after one of these words is the customer's own, never a product model.
+REFERENCE_LABEL = (r'\b(?:order|booking|invoice|pnr|reference|ref|ticket|transaction|serial|account)'
+                   r'(?:\s*(?:no|number|id|code))?\.?\s*(?:is\s+)?[:#-]*\s*')
 EMAIL_PATTERN = r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+'
