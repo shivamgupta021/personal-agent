@@ -31,7 +31,7 @@ class Evaluator:
         self.model_name = model.model_name
         self.agent = Agent(model, output_type=Review, name='evaluator',
             instructions=(Path(__file__).parent / 'prompts' / 'evaluate_email.md').read_text(),
-            retries=constants.VALIDATION_RETRIES, model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
+            retries=constants.VALIDATION_RETRIES, model_settings=model_settings('evaluator', constants.MAX_OUTPUT_TOKENS))
 
     async def review(self, payload: dict[str, Any]) -> tuple[Review, Spend]:
         result = await self.agent.run(json.dumps(payload),

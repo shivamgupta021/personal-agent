@@ -31,7 +31,7 @@ class EmailWriter:
         self.model_name = model.model_name
         self.agent = Agent(model, output_type=Email, instructions=INSTRUCTIONS.read_text(),
             name='email_writer', retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
+            model_settings=model_settings('email_writer', constants.MAX_OUTPUT_TOKENS))
 
     async def write(self, case: dict[str, Any]) -> tuple[Email, Spend]:
         result = await self.agent.run(json.dumps(case),

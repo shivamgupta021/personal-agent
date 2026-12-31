@@ -16,13 +16,11 @@ The user prefers class-based, object-oriented Python. Apply this to the applicat
 
 - Put imports at module scope, at the top of the file. Do not use inline imports inside functions, methods, or control-flow branches.
 
-## Testing and data boundaries
+## Checks and data boundaries
 
-- Test observable behavior through public interfaces. Tests should continue to describe the same behavior when internal structure changes.
-- Keep real subscription integration checks separate from controlled model/HTTP tests.
-- Prefer integrated tools for evaluations: use Langfuse datasets, experiment runners, and scores for model evaluation. Keep custom code focused on application-specific fixtures and checks, and pytest for deterministic regressions. Start with coarse end-to-end checks; add stage-specific evaluators when observed failures justify them.
-- Keep credentials outside source control and diagnostic output. Use synthetic data in controlled tests.
-- Run typechecking and relevant tests after refactoring. Preserve the agreed milestone scope.
+- There is no test suite, by choice. Do not add one unless asked. Run `uv run mypy` after changes and try the changed path by hand.
+- For model evaluation, prefer Langfuse datasets and scores over custom code, once observed failures justify it.
+- Keep credentials outside source control and diagnostic output.
 
 ## Configuration, observability, and errors
 

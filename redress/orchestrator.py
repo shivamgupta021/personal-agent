@@ -27,7 +27,7 @@ class Orchestrator:
         self.model_name = model.model_name
         self.agent = Agent(model, output_type=Decision, instructions=INSTRUCTIONS.read_text(),
             name='orchestrator', retries=constants.VALIDATION_RETRIES,
-            model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
+            model_settings=model_settings('orchestrator', constants.MAX_OUTPUT_TOKENS))
 
     async def decide(self, case: dict[str, Any], *, can_ask: bool) -> tuple[Decision, Spend]:
         result = await self.agent.run(json.dumps({**case, 'can_ask': can_ask}),

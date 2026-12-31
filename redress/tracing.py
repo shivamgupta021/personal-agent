@@ -10,7 +10,7 @@ from typing import Any
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import NoOpTracerProvider, Span, StatusCode
 from pydantic_ai import Agent
 from pydantic_ai.models.instrumented import InstrumentationSettings
@@ -25,17 +25,16 @@ class Tracing:
         self.provider: TracerProvider | None = None
         self.capture = False
 
-    def configure(self, exporter: SpanExporter | None = None) -> bool:
+    def configure(self) -> bool:
         """Content (your complaint, emails, receipts) is recorded only with both capture flags."""
         self.capture = _on('LANGFUSE_CAPTURE_CONTENT') and _on('LANGFUSE_CAPTURE_PRIVATE_CONTENT')
         public, secret = os.getenv('LANGFUSE_PUBLIC_KEY', ''), os.getenv('LANGFUSE_SECRET_KEY', '')
-        if exporter is None:
-            if not public or not secret:
-                return False
-            base = os.getenv('LANGFUSE_BASE_URL', 'http://127.0.0.1:3000').rstrip('/')
-            exporter = OTLPSpanExporter(endpoint=f'{base}/api/public/otel/v1/traces', timeout=5, headers={
-                'Authorization': 'Basic ' + base64.b64encode(f'{public}:{secret}'.encode()).decode(),
-                'x-langfuse-ingestion-version': '4'})
+        if not public or not secret:
+            return False
+        base = os.getenv('LANGFUSE_BASE_URL', 'http://127.0.0.1:3000').rstrip('/')
+        exporter = OTLPSpanExporter(endpoint=f'{base}/api/public/otel/v1/traces', timeout=5, headers={
+            'Authorization': 'Basic ' + base64.b64encode(f'{public}:{secret}'.encode()).decode(),
+            'x-langfuse-ingestion-version': '4'})
         self.provider = TracerProvider(resource=Resource.create({'service.name': 'redress'}), shutdown_on_exit=False)
         self.provider.add_span_processor(BatchSpanProcessor(exporter))
         Agent.instrument_all(InstrumentationSettings(tracer_provider=self.provider, include_content=self.capture,
