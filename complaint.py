@@ -31,15 +31,18 @@ def gmail_drafts() -> Iterator[GmailDrafts]:
         yield GmailDrafts(gmail_connection(), http)
 
 
+def check_web_tools() -> None:
+    if not os.getenv('TAVILY_API_KEY') or not shutil.which('agent-browser'):
+        raise RuntimeError('Research needs TAVILY_API_KEY in .env and agent-browser: npm install -g agent-browser')
+
+
 @asynccontextmanager
 async def web() -> AsyncIterator[Web]:
-    key = os.getenv('TAVILY_API_KEY', '')
-    if not key or not shutil.which('agent-browser'):
-        raise RuntimeError('Research needs TAVILY_API_KEY in .env and agent-browser: npm install -g agent-browser')
+    check_web_tools()
     browser = Browser()
     try:
         async with httpx2.AsyncClient() as client:
-            yield Web(browser, Tavily(client, key))
+            yield Web(browser, Tavily(client, os.environ['TAVILY_API_KEY']))
     finally:
         await browser.close()
 
@@ -84,6 +87,7 @@ async def main() -> None:
     elif not tracing.capture:
         print('Tracing is on without content. To record prompts and emails in your local Langfuse, set '
               'LANGFUSE_CAPTURE_CONTENT=true and LANGFUSE_CAPTURE_PRIVATE_CONTENT=true.')
+    check_web_tools()  # Before asking you anything.
     store = RunStore(ROOT / '.local' / 'runs')
     workflow = ComplaintWorkflow(store, subscription().model, web, gmail_drafts, Terminal())
     run = store.open(options.resume) if options.resume else new_run(workflow, options)

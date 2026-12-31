@@ -16,6 +16,7 @@ MAX_MISSING_ITEMS = 6
 
 MIN_RESEARCH_QUESTIONS = 2
 MAX_RESEARCH_QUESTIONS = 3
+SITE_FAILURES = 2  # After this many unreadable pages, a site is left alone.
 MAX_WEB_CALLS = 8  # Per researcher; after this its tools only say "answer now".
 RESEARCH_REQUEST_LIMIT = 12
 RESEARCH_TIMEOUT_SECONDS = 180.0

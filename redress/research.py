@@ -64,7 +64,13 @@ class Browsing:
     calls: int = 0
     pages: dict[str, str] = field(default_factory=dict)
     summaries: dict[str, str] = field(default_factory=dict)
-    blocked: set[str] = field(default_factory=set)
+    failed: list[str] = field(default_factory=list)  # Addresses that could not be read.
+
+    def is_blocked(self, url: str) -> bool:
+        """One bad link does not condemn a site; repeated failures there do."""
+        host = urlsplit(url).netloc.casefold()
+        same_site = sum(urlsplit(other).netloc.casefold() == host for other in self.failed)
+        return url in self.failed or same_site >= constants.SITE_FAILURES
 
     def spend_call(self) -> bool:
         self.calls += 1
@@ -85,19 +91,18 @@ async def web_search(ctx: RunContext[Browsing], query: str) -> Any:
     return results
 
 
-BLOCKED = 'This site blocks automated reading. Try another site; a search description may still be quoted.'
+BLOCKED = 'This page cannot be read. Try another one; a search description may still be quoted.'
 
 
 async def read_page(ctx: RunContext[Browsing], url: str) -> str:
     """Read one public web page as text."""
-    host = urlsplit(url).netloc.casefold()
-    if host in ctx.deps.blocked:
+    if ctx.deps.is_blocked(url):
         return BLOCKED  # Costs no tool call.
     if not ctx.deps.spend_call():
         return OUT_OF_CALLS
     text = await ctx.deps.web.read(url)
     if text is None:
-        ctx.deps.blocked.add(host)
+        ctx.deps.failed.append(url)
         return BLOCKED
     ctx.deps.pages[url] = text
     return text

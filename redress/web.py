@@ -6,6 +6,7 @@ A hidden local Chrome (agent-browser) reads pages. Tavily searches, and reads wh
 import asyncio
 import ipaddress
 import os
+import socket
 from urllib.parse import urlsplit
 
 import httpx2
@@ -26,7 +27,7 @@ class Browser:
             if await self._run('open', url) is None:
                 return None
             # A redirect must not lead the browser to something on this machine or network.
-            if not Web.is_public((await self._run('get', 'url') or '').strip()):
+            if not await Web.is_public((await self._run('get', 'url') or '').strip()):
                 return None
             return await self._run('get', 'text', 'body')
 
@@ -88,7 +89,7 @@ class Web:
         return results
 
     async def read(self, url: str) -> str | None:
-        if not self.is_public(url):
+        if not await self.is_public(url):
             return None
         with tracing.span('web.read', kind='tool', inputs=url) as span:
             for reader, source in (('browser', self.browser), ('tavily', self.tavily)):
@@ -104,16 +105,15 @@ class Web:
             return None
 
     @staticmethod
-    def is_public(url: str) -> bool:
+    async def is_public(url: str) -> bool:
+        """A web address whose name does not lead to this machine or its network."""
         try:
             parsed = urlsplit(url)
             host = parsed.hostname or ''
-        except ValueError:
+            if (parsed.scheme not in ('http', 'https') or '.' not in host or parsed.username
+                    or host.endswith(('.local', '.localhost'))):
+                return False
+            found = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            return all(ipaddress.ip_address(entry[4][0]).is_global for entry in found)
+        except (ValueError, OSError):
             return False
-        if (parsed.scheme not in ('http', 'https') or '.' not in host or parsed.username
-                or host.endswith(('.local', '.localhost'))):
-            return False
-        try:
-            return ipaddress.ip_address(host).is_global
-        except ValueError:
-            return True
