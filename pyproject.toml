@@ -17,20 +17,15 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pytest==9.2.0",
     "mypy==2.4.1",
 ]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.12"
 explicit_package_bases = true
 strict = true
 untyped_calls_exclude = ["google", "google_auth_oauthlib", "keyring.backends.macOS"]
-files = ["gmail", "subscriptions", "redress", "tests", "complaint.py", "account.py"]
+files = ["gmail", "subscriptions", "redress", "complaint.py", "account.py"]
 
 [[tool.mypy.overrides]]
 module = ["google.*", "google_auth_oauthlib.*"]
