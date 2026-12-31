@@ -57,11 +57,10 @@ uv run python account.py chatgpt-login
 ```
 
 For Gmail, enable the Gmail API in Google Cloud, create a **Desktop app** OAuth
-client, set `GMAIL_CLIENT_FILE` in `.env` to its JSON file and
-`TELEGRAM_OWNER_ID` to any number (the saved sign-in is filed under it), then:
+client, set `GMAIL_CLIENT_FILE` in `.env` to its JSON file, then:
 
 ```sh
-uv run python account.py gmail-connect --email you@example.com
+uv run python account.py gmail-connect
 ```
 
 ## Use

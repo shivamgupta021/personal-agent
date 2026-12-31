@@ -6,28 +6,20 @@ import os
 import readline  # noqa: F401  # Arrow keys, and lines longer than the terminal limit.
 import shutil
 import sys
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx2
 from dotenv import load_dotenv
 
-from gmail.constants import HTTP_TIMEOUT_SECONDS
 from gmail.errors import GmailError
-from redress.accounts import ROOT, gmail_connection, subscription
-from redress.gmail_draft import GmailDrafts
+from redress.accounts import ROOT, gmail_account, subscription
 from redress.runs import Run, RunStore
 from redress.terminal import Terminal, ask_complaint
 from redress.tracing import tracing
 from redress.web import Browser, Tavily, Web
 from redress.workflow import EMAILS, PLAN, QUESTIONS, RESEARCH, ComplaintWorkflow
-
-
-@contextmanager
-def gmail_drafts() -> Iterator[GmailDrafts]:
-    with httpx2.Client(timeout=HTTP_TIMEOUT_SECONDS) as http:
-        yield GmailDrafts(gmail_connection(), http)
 
 
 def check_web_tools() -> None:
@@ -77,7 +69,7 @@ async def main() -> None:
               'LANGFUSE_CAPTURE_CONTENT=true and LANGFUSE_CAPTURE_PRIVATE_CONTENT=true.')
     check_web_tools()  # Before asking you anything.
     store = RunStore(ROOT / '.local' / 'runs')
-    workflow = ComplaintWorkflow(store, subscription().model, web, gmail_drafts, Terminal())
+    workflow = ComplaintWorkflow(store, subscription().model, web, gmail_account(), Terminal())
     run = store.open(options.resume) if options.resume else new_run(workflow, options)
     print(f'Run {run.id}. To continue later: uv run python complaint.py --resume {run.id}')
     try:

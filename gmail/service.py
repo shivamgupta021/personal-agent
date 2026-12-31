@@ -1,113 +1,133 @@
-"""One owner's locked Gmail connection lifecycle, with sanitized public failures."""
+"""One Gmail account: sign in once, keep the token in the Mac Keychain, create drafts.
 
-from contextlib import contextmanager
-import fcntl
-import os
+There is deliberately no way to send here.
+"""
+
+import base64
+import json
+from email.message import EmailMessage
+from email.policy import SMTP
+from functools import partial
 from pathlib import Path
-from collections.abc import Iterator
 
+import httpx2
+import requests
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from keyring.backends.macOS import Keyring
+from keyring.errors import KeyringError
 
-from gmail.client import GoogleClient
-from gmail.constants import SCOPES, TOKEN_URL
-from gmail.credentials import Connection, KeychainStore
-from gmail.errors import GmailError
+from gmail import constants
+from gmail.errors import DraftOutcomeUnknown, GmailError
+
+RECONNECT = 'Run: uv run python account.py gmail-connect'
 
 
-class GmailService:
-    def __init__(self, store: KeychainStore, client: GoogleClient, directory: Path) -> None:
-        self.store = store
-        self.client = client
-        self.directory = directory
+class GmailAccount:
+    def __init__(self, name: str) -> None:
+        self.name = name  # The Keychain entry this checkout's sign-in is filed under.
+        self.keychain = Keyring()
 
-    @contextmanager
-    def operation(self) -> Iterator[None]:
-        descriptor: int | None = None
+    def connect(self, client_file: Path) -> str:
         try:
-            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            descriptor = os.open(self.directory / 'connection.lock', os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise GmailError('Another Gmail operation is running. Try again when it finishes.') from None
-            yield
-        except GmailError:
-            raise
+            flow = InstalledAppFlow.from_client_secrets_file(
+                str(client_file), scopes=list(constants.SCOPES), autogenerate_code_verifier=True)
+            credentials = flow.run_local_server(port=0, timeout_seconds=constants.CONSENT_TIMEOUT_SECONDS,
+                                                prompt='consent')
         except Exception:
-            raise GmailError('Gmail operation failed. Check configuration, Keychain access or reconnect; no credentials were printed.') from None
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-
-    @staticmethod
-    def validate(credentials: Credentials) -> None:
-        scopes = credentials.granted_scopes if credentials.granted_scopes is not None else credentials.scopes
-        if set(scopes or ()) != set(SCOPES):
-            raise GmailError('Gmail permissions do not match what was asked for. Run gmail-connect again.')
-        if not credentials.refresh_token or credentials.token_uri != TOKEN_URL:
-            raise GmailError('Gmail offline credentials are missing or invalid. Reconnect Gmail.')
-
-    def connect(self, client_file: Path, expected_email: str, *, replace_account: bool = False) -> str:
-        with self.operation():
-            if '@' not in expected_email or any(c.isspace() for c in expected_email):
-                raise GmailError('Provide the expected Gmail address using --email.')
-            try:
-                previous = self.store.load()
-            except Exception:
-                raise GmailError('Existing Gmail credentials could not be read. Unlock Keychain and retry, or run account.py gmail-disconnect before reconnecting.') from None
-            if previous and previous.email.casefold() != expected_email.casefold() and not replace_account:
-                raise GmailError('A different mailbox is connected. Use --replace-account to change it explicitly.')
-            credentials = self.client.authorize(client_file, expected_email)
-            self.validate(credentials)
-            actual_email = self.client.profile(credentials)
-            if actual_email.casefold() != expected_email.casefold():
-                raise GmailError('The selected Google account does not match --email. The previous connection was preserved.')
-            self.store.save(Connection(actual_email, credentials))
-            return f'Connected Gmail: {actual_email}.'
-
-    @contextmanager
-    def connected(self) -> Iterator[Connection]:
-        """Keep credential refresh/account validation and the draft request under one lock."""
-        with self.operation():
-            connection = self.store.load()
-            if connection is None:
-                raise GmailError('Gmail is not connected.')
-            self.validate(connection.credentials)
-            if not connection.credentials.valid:
-                self.client.refresh(connection.credentials)
-                self.validate(connection.credentials)
-                self.store.save(connection)
-            if self.client.profile(connection.credentials).casefold() != connection.email.casefold():
-                raise GmailError('Gmail account verification changed. Reconnect before using it.')
-            yield connection
+            raise GmailError('Google sign-in did not finish. Check the OAuth file and try again.') from None
+        if not credentials.refresh_token:
+            raise GmailError('Google gave no lasting access. ' + RECONNECT)
+        email = self._address(credentials.token)
+        self._save(email, credentials)
+        return f'Connected Gmail: {email}.'
 
     def status(self) -> str:
-        # A disconnected status is informational, not a failed operation.
-        with self.operation():
-            if self.store.load() is None:
-                return 'Gmail is not connected.'
-        with self.connected() as connection:
-            return f'Gmail connected: {connection.email}. No messages were fetched.'
+        if self._saved() is None:
+            return 'Gmail is not connected.'
+        email, _ = self._session()
+        return f'Gmail connected: {email}.'
 
     def disconnect(self) -> str:
-        with self.operation():
-            try:
-                connection = self.store.load()
-            except Exception:
-                connection = None
-            self.store.disable()
+        saved = self._saved()
+        if saved is None:
+            return 'Gmail is not connected.'
+        credentials = Credentials.from_authorized_user_info(json.loads(saved['credentials']))
+        try:
+            revoked = requests.post(constants.REVOKE_URL, data={'token': credentials.refresh_token},
+                                    timeout=constants.HTTP_TIMEOUT_SECONDS).status_code == 200
+        except requests.RequestException:
             revoked = False
-            if connection is not None:
-                try:
-                    revoked = self.client.revoke(connection.credentials)
-                except Exception:
-                    revoked = False
+        try:
+            self.keychain.delete_password(constants.KEYCHAIN_SERVICE, self.name)
+        except KeyringError:
+            raise GmailError('The Keychain entry could not be removed. Unlock Keychain and retry.') from None
+        if revoked:
+            return 'Gmail disconnected. Drafts were not deleted.'
+        return 'Removed from this Mac, but Google did not confirm. Remove the app in your Google account.'
+
+    def create_draft(self, http: httpx2.Client, recipient: str, subject: str, body: str) -> str:
+        """Return the draft ID. DraftOutcomeUnknown means Google may already have it."""
+        email, token = self._session()
+        message = EmailMessage(policy=SMTP)
+        message['From'], message['Subject'] = email, subject
+        if recipient:
+            message['To'] = recipient
+        message.set_content(body)
+        raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+        unknown = DraftOutcomeUnknown('Google did not confirm the draft. Check Gmail Drafts before trying again.')
+        try:
+            response = http.post(constants.API_URL + '/drafts', json={'message': {'raw': raw}},
+                                 headers={'Authorization': f'Bearer {token}'}, follow_redirects=False)
+        except httpx2.HTTPError:
+            raise unknown from None
+        if response.status_code >= 500 or response.status_code in (408, 429):
+            raise unknown
+        if response.status_code not in (200, 201):
+            raise GmailError('Google rejected the draft. ' + RECONNECT)
+        try:
+            identifier = response.json()['id']
+        except (ValueError, KeyError, TypeError):
+            raise unknown from None
+        if not isinstance(identifier, str) or not identifier:
+            raise unknown
+        return identifier
+
+    def _session(self) -> tuple[str, str]:
+        """The connected address and a usable access token, refreshed if it expired."""
+        saved = self._saved()
+        if saved is None:
+            raise GmailError('Gmail is not connected. ' + RECONNECT)
+        credentials = Credentials.from_authorized_user_info(json.loads(saved['credentials']))
+        if not credentials.valid:
             try:
-                self.store.clear()
-            except Exception:
-                raise GmailError('Gmail access is disabled locally, but Keychain cleanup failed. Retry disconnect; review Google account access too.') from None
-            if connection is None:
-                return 'Gmail is disconnected locally. No active grant was available to verify Google revocation; review Google account access if needed.'
-            if revoked:
-                return 'Gmail disconnected locally; Google accepted revocation. Gmail drafts were not deleted.'
-            return 'Gmail disconnected locally. Google revocation was not confirmed; remove this app in your Google account permissions. Gmail drafts were not deleted.'
+                credentials.refresh(partial(Request(), timeout=constants.HTTP_TIMEOUT_SECONDS))
+            except GoogleAuthError:
+                raise GmailError('Google did not renew the Gmail sign-in. ' + RECONNECT) from None
+            self._save(saved['email'], credentials)
+        return saved['email'], credentials.token
+
+    def _address(self, token: str) -> str:
+        try:
+            response = requests.get(constants.PROFILE_URL, headers={'Authorization': f'Bearer {token}'},
+                                    timeout=constants.HTTP_TIMEOUT_SECONDS)
+            response.raise_for_status()
+            return str(response.json()['emailAddress'])
+        except (requests.RequestException, ValueError, KeyError):
+            raise GmailError('Connected, but Gmail did not answer. Check the Gmail API is enabled.') from None
+
+    def _saved(self) -> dict[str, str] | None:
+        try:
+            raw = self.keychain.get_password(constants.KEYCHAIN_SERVICE, self.name)
+        except KeyringError:
+            raise GmailError('Keychain could not be read. Unlock it and retry.') from None
+        return json.loads(raw) if raw else None
+
+    def _save(self, email: str, credentials: Credentials) -> None:
+        try:
+            self.keychain.set_password(constants.KEYCHAIN_SERVICE, self.name,
+                                       json.dumps({'email': email, 'credentials': credentials.to_json()}))
+        except KeyringError:
+            raise GmailError('Keychain could not be written. Unlock it and retry.') from None
