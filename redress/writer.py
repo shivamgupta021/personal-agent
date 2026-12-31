@@ -10,6 +10,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
 from redress import constants
+from redress.settings import model_settings
 from redress.spend import Spend
 
 INSTRUCTIONS = Path(__file__).parent / 'prompts' / 'write_email.md'
@@ -30,7 +31,7 @@ class EmailWriter:
         self.model_name = model.model_name
         self.agent = Agent(model, output_type=Email, instructions=INSTRUCTIONS.read_text(),
             name='email_writer', retries=constants.VALIDATION_RETRIES,
-            model_settings={'max_tokens': constants.MAX_OUTPUT_TOKENS})
+            model_settings=model_settings(constants.MAX_OUTPUT_TOKENS))
 
     async def write(self, case: dict[str, Any]) -> tuple[Email, Spend]:
         result = await self.agent.run(json.dumps(case),
