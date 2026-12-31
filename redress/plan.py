@@ -33,7 +33,9 @@ class Plan(BaseModel):
         known = {finding['id'] for finding in findings}
         grounds = [Ground(reason=g.reason, finding_ids=ids) for g in self.grounds
                    if (ids := [i for i in g.finding_ids if i in known])]
-        shown = any(self.send_to.casefold() in f['quote'].casefold() for f in findings)
+        # An address counts only when it is on a page that was opened.
+        shown = any(self.send_to.casefold() in f['quote'].casefold() for f in findings
+                    if not f.get('claim', '').startswith(constants.SUMMARY_CLAIM))
         valid = re.fullmatch(r'[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+', self.send_to)
         return self.model_copy(update={'grounds': grounds, 'send_to': self.send_to if valid and shown else ''})
 

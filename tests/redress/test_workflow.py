@@ -23,6 +23,8 @@ from gmail.errors import DraftOutcomeUnknown, GmailError
 from redress.facts import unsupported
 from redress.gmail_draft import GmailDrafts
 from redress.research import private_terms
+from redress.plan import Plan
+from redress.research import Answer, Researcher
 from redress.runs import RunStore
 from redress.terminal import Terminal, ask_recipient
 from redress.tracing import tracing
@@ -329,3 +331,46 @@ def test_a_stray_enter_does_not_stop_the_run(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr('sys.stdin', io.StringIO())
     assert Terminal().review_plan('plan', True) == 'shorter'
     assert Terminal().review_plan('plan', True) == 'y'
+
+
+def test_thousands_written_short_are_the_same_figure() -> None:
+    assert not unsupported('I paid Rs 10,000 and later 150000.', 'around 10K, then 1.5 lakh')
+    assert unsupported('I paid Rs 12,000.', 'around 10K')
+
+
+def test_a_blocked_site_is_not_retried_and_its_summary_is_labelled() -> None:
+    reads: list[str] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if request.url.path == '/v2/scrape':
+            reads.append(body['url'])
+            return httpx2.Response(500, json={'success': False})
+        return httpx2.Response(200, json={'success': True, 'data': {'web': [{'url': 'https://shop.example/policy',
+            'title': 'Policy', 'description': 'Defective items are replaced within seven days.'}]}})
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        turn = len(messages) // 2
+        if turn == 0:
+            return ModelResponse(parts=[ToolCallPart('web_search', {'query': 'shop replacement policy'})])
+        if turn in (1, 2):
+            return ModelResponse(parts=[ToolCallPart('read_page', {'url': f'https://shop.example/{turn}'})])
+        finding = {'claim': 'Replaced within a week', 'url': 'https://shop.example/policy',
+                   'quote': 'Defective items are replaced within seven days.'}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {'findings': [finding]})])
+
+    async def run() -> Answer:
+        async with httpx2.AsyncClient(base_url='http://web.test', transport=httpx2.MockTransport(handle)) as client:
+            answer, _ = await Researcher(FunctionModel(model)).research('What is the policy?', Web(client))
+            return answer
+
+    answer = asyncio.run(run())
+    assert reads == ['https://shop.example/1']
+    assert answer.findings[0].claim.startswith('Search summary only')
+
+
+def test_an_address_from_an_unopened_page_is_not_used() -> None:
+    plan = Plan(situation='s', ask_for='a', send_to='help@shop.example')
+    finding = {'id': 'f1', 'quote': 'Write to help@shop.example today', 'claim': 'Where to write'}
+    assert plan.checked([finding]).send_to == 'help@shop.example'
+    assert not plan.checked([{**finding, 'claim': 'Search summary only, page not opened: x'}]).send_to
